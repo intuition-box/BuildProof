@@ -1,9 +1,5 @@
-import { multivaultAbi } from '@lib/abis/multivault'
-import { useBatchCreateAtom } from '@lib/hooks/useBatchCreateAtom'
-import { MULTIVAULT_CONTRACT_ADDRESS } from 'app/consts'
-import { VALUE_PER_ATOM } from '@routes/app+/submit-hackathon/utils/constants'
-import { keccak256, toHex } from 'viem'
-import { useAccount, usePublicClient } from 'wagmi'
+import { useMultivault } from '@lib/intuition/multivault'
+import type { Hex } from 'viem'
 
 export type IpfsAtom = {
   '@context': string
@@ -14,102 +10,59 @@ export type IpfsAtom = {
 }
 
 export type IpfsAtomInput = {
-  
   name: string
   description?: string
   image?: string
 }
 
 export type AtomInfo = {
+  /** `ipfs://…` URI pinned on Pinata — the atom's data */
   ipfsHash: string
-  id: bigint | null
+  /** bytes32 V2 term id (deterministic from the URI) */
+  id: Hex
+  /** whether the atom already exists on-chain */
+  exists: boolean
 }
 
 export type AtomMapping = {
-  [key: string]: AtomInfo
+  [role: string]: AtomInfo
 }
 
+/**
+ * Intuition V2 atom creation for the hackathon form.
+ *
+ * V2 atom ids are deterministic (`calculateAtomId(stringToHex(uri))`), and
+ * Pinata returns the same CID for the same JSON, so re-used labels such as
+ * "starts_on" map to the same atom and are never created twice.
+ */
 export const useAtomCreation = () => {
-  const publicClient = usePublicClient()
-  const { address } = useAccount()
-  const { writeContractAsync: writeBatchCreateAtom } = useBatchCreateAtom()
-
-  const getAtomId = async (value: string): Promise<bigint> => {
-    if (!publicClient) throw new Error('No public client available')
-    const atomHash = keccak256(toHex(value))
-    const atomId = await publicClient.readContract({
-      address: MULTIVAULT_CONTRACT_ADDRESS,
-      abi: multivaultAbi,
-      functionName: 'atomsByHash',
-      args: [atomHash],
-    })
-    return BigInt(atomId as number)
-  }
-
-  const mapAtomToRole = async (
-    atomMapping: AtomMapping,
-    ipfsHash: string,
-    role: string,
-  ) => {
-    const id = await getAtomId(ipfsHash)
-    atomMapping[role] = {
-      ipfsHash,
-      id: id !== 0n ? id : null,
-    }
-  }
+  const { atomIdFromUri, termExists, ensureAtoms } = useMultivault()
 
   const createAtomMapping = async (
     atomsWithRoles: Array<{ ipfsHash: string; role: string }>,
   ): Promise<AtomMapping> => {
-    const atomMapping: AtomMapping = {}
-
-    // Vérifier les IDs existants pour chaque hash IPFS
-    for (const { ipfsHash, role } of atomsWithRoles) {
-      await mapAtomToRole(atomMapping, ipfsHash, role)
-    }
-
-    return atomMapping
+    const entries = await Promise.all(
+      atomsWithRoles.map(async ({ ipfsHash, role }) => {
+        const id = await atomIdFromUri(ipfsHash)
+        const exists = await termExists(id)
+        return [role, { ipfsHash, id, exists }] as const
+      }),
+    )
+    return Object.fromEntries(entries)
   }
 
+  /** Creates every missing atom in a single `createAtoms` transaction. */
   const ensureAtomsExist = async (
     atomMapping: AtomMapping,
   ): Promise<AtomMapping> => {
-    if (!address) throw new Error('No address available')
-    if (!publicClient) throw new Error('No public client available')
-
-    // Identifier les atomes à créer
-    const atomsToCreate = Object.entries(atomMapping)
-      .filter(([_, info]) => !info.id)
-      .map(([_, info]) => info.ipfsHash)
-
-    // Créer les atomes manquants
-    if (atomsToCreate.length > 0) {
-      try {
-        console.log('Creating atoms:', atomsToCreate)
-        const hash = await writeBatchCreateAtom({
-          address: MULTIVAULT_CONTRACT_ADDRESS,
-          abi: multivaultAbi,
-          functionName: 'batchCreateAtom',
-          args: [atomsToCreate.map((hash) => toHex(hash))],
-          value: VALUE_PER_ATOM * BigInt(atomsToCreate.length),
-        })
-
-        await publicClient.waitForTransactionReceipt({ hash })
-
-        // Mettre à jour les IDs
-        for (const [role, info] of Object.entries(atomMapping)) {
-          if (!info.id) {
-            const newId = await getAtomId(info.ipfsHash)
-            atomMapping[role].id = newId
-          }
-        }
-      } catch (error) {
-        console.error('Error creating atoms:', error)
-        throw error
-      }
-    }
-
-    return atomMapping
+    const roles = Object.keys(atomMapping)
+    const { ids } = await ensureAtoms(roles.map((r) => atomMapping[r].ipfsHash))
+    return Object.fromEntries(
+      roles.map((role, i) => [
+        role,
+        { ...atomMapping[role], id: ids[i], exists: true },
+      ]),
+    )
   }
 
   return {

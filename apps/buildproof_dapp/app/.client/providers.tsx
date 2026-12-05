@@ -1,12 +1,15 @@
+import '@rainbow-me/rainbowkit/styles.css'
+
 import { wagmiConfig } from '@lib/utils/wagmi'
-import type { PrivyClientConfig } from '@privy-io/react-auth'
-import { PrivyProvider } from '@privy-io/react-auth'
-import { WagmiProvider } from '@privy-io/wagmi'
+import { darkTheme, RainbowKitProvider } from '@rainbow-me/rainbowkit'
 import {
   HydrationBoundary,
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query'
+import { WagmiProvider } from 'wagmi'
+
+import { WalletCookieSync } from './wallet-cookie-sync'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -17,37 +20,23 @@ const queryClient = new QueryClient({
   },
 })
 
-const privyConfig: PrivyClientConfig = {
-  embeddedWallets: {
-    createOnLogin: 'users-without-wallets',
-    requireUserPasswordOnCreate: true,
-    noPromptOnSignature: false,
-  },
-  loginMethods: ['wallet', 'email', 'sms', 'discord', 'twitter', 'github'],
-  appearance: {
-    theme: 'dark',
-    showWalletLoginFirst: true,
-  },
-}
-
 export default function Providers({
-  privyAppId,
   children,
   dehydratedState,
 }: {
-  privyAppId: string
   children: React.ReactNode
   dehydratedState?: unknown
 }) {
   return (
-    <PrivyProvider appId={privyAppId as string} config={privyConfig}>
+    <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
         <HydrationBoundary state={dehydratedState}>
-          <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
+          <RainbowKitProvider theme={darkTheme()} modalSize="compact">
+            <WalletCookieSync />
             {children}
-          </WagmiProvider>
+          </RainbowKitProvider>
         </HydrationBoundary>
       </QueryClientProvider>
-    </PrivyProvider>
+    </WagmiProvider>
   )
 }

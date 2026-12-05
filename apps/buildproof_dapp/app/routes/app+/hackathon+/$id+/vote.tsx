@@ -1,36 +1,18 @@
-import { Suspense } from 'react'
-
-import { Skeleton } from '@0xintuition/buildproof_ui'
-import { configureClient } from '@0xintuition/graphql_bp'
-
 import { StakeDistribution } from '@components/vote/StakeDistribution'
 import { useHackathonTriples } from '@lib/hooks/useHackathonTriples'
 import { json, LoaderFunctionArgs } from '@remix-run/node'
 import { useLoaderData, useParams } from '@remix-run/react'
-import { requireUser } from '@server/auth'
-
-configureClient({
-  apiUrl: 'https://dev.base-sepolia.intuition-api.com/v1/graphql',
-})
+import { getUser } from '@server/auth'
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  try {
-    const user = await requireUser(request)
-    if (!user.wallet?.address) {
-      throw new Error('User wallet not found')
-    }
-
-    return json({
-      userAddress: user.wallet.address,
-    })
-  } catch (error) {
-    console.error('Error in vote loader:', error)
-    throw error
-  }
+  // Anyone can browse submissions and votes; voting itself asks to connect.
+  const user = await getUser(request)
+  return json({ userAddress: user?.wallet?.address ?? undefined })
 }
 
 export default function VotePage() {
   const { userAddress } = useLoaderData<typeof loader>()
+  // `id` is the hackathon atom term_id (bytes32 hex) — never Number() it
   const { id } = useParams()
   const { triplesData, loading, error } = useHackathonTriples({
     hackathonId: id,
@@ -45,6 +27,14 @@ export default function VotePage() {
     return (
       <div className="p-4 text-red-500">
         Error loading triples: {String(error)}
+      </div>
+    )
+  }
+
+  if (!triplesData?.triples.length) {
+    return (
+      <div className="p-4 text-gray-400">
+        No submissions to vote on for this hackathon yet.
       </div>
     )
   }

@@ -1,21 +1,9 @@
 import { UserPresenter } from '@0xintuition/api'
 
-import { User as PrivyUser } from '@privy-io/react-auth'
-import { AuthTokenClaims } from '@privy-io/server-auth'
-
-import { PlatformUserDetails } from './privy'
-
-export type ExtendedPrivyUser = PrivyUser & {
-  twitter?: PlatformUserDetails
-  github?: PlatformUserDetails
-  farcaster?: PlatformUserDetails
-  [key: string | number]: PlatformUserDetails | undefined
-}
-
+/** Server-side view of the connected wallet (see `.server/auth.ts`). */
 export type SessionUser = {
-  privyAuthTokenClaims?: AuthTokenClaims
-  // User with optional ensName extended
-  details?: ExtendedPrivyUser & { ensName?: string }
+  id: string
+  wallet: { address: string }
 }
 
 export type ExtendedUserPresenter = UserPresenter & {

@@ -51,8 +51,7 @@ export default defineConfig({
   },
   ssr: {
     noExternal: [
-      '@privy-io/react-auth',
-      '@privy-io/wagmi',
+      '@rainbow-me/rainbowkit',
       'mini-svg-data-uri',
     ],
   },

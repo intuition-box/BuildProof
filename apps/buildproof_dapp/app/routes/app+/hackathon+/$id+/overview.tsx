@@ -1,7 +1,7 @@
+import { ActivityFeed } from '@components/activity/ActivityFeed'
 import { Suspense, useState } from 'react'
 
 import { Skeleton } from '@0xintuition/buildproof_ui'
-import { configureClient } from '@0xintuition/graphql_bp'
 
 import { SimpleHackathonInfo } from '@components/hackathon/SimpleHackathonInfo'
 import { StakeDistribution } from '@components/vote/StakeDistribution'
@@ -10,14 +10,10 @@ import { Link, useOutletContext, useParams } from '@remix-run/react'
 
 type HackathonContext = {
   userAddress: string
-  atomId: number
 }
 
-configureClient({
-  apiUrl: 'https://dev.base-sepolia.intuition-api.com/v1/graphql',
-})
-
 export default function Overview() {
+  // `id` is the hackathon atom term_id (bytes32 hex) — never Number() it
   const { id } = useParams()
   const { userAddress } = useOutletContext<HackathonContext>()
   const [isExpanded, setIsExpanded] = useState(false)
@@ -54,7 +50,7 @@ export default function Overview() {
   return (
     <div className="w-full space-y-8">
       {/* Hackathon Preview */}
-      <section className="bg-gray-800 rounded-lg shadow text-white p-6 w-full">
+      <section className="w-full rounded-lg bg-gray-800 p-4 text-white shadow sm:p-6">
         <Suspense
           fallback={
             <div className="space-y-6">
@@ -74,7 +70,7 @@ export default function Overview() {
         >
           <div className="space-y-4">
             <SimpleHackathonInfo
-              atomId={parseInt(id)}
+              hackathonId={id}
               isExpanded={isExpanded}
               onToggle={() => setIsExpanded(!isExpanded)}
             />
@@ -88,7 +84,7 @@ export default function Overview() {
       </section>
 
       {/* Vote Preview */}
-      <section className="bg-gray-800 rounded-lg shadow text-white p-6">
+      <section className="rounded-lg bg-gray-800 p-4 text-white shadow sm:p-6">
         <Suspense
           fallback={
             <div className="space-y-8">
@@ -124,10 +120,16 @@ export default function Overview() {
         >
           <div className="overview-preview [&_.sticky]:hidden [&_select]:hidden [&_.mr-4:has(>span)]:hidden [&>div]:!min-h-0 [&>div]:h-auto [&_.relative]:!min-h-0 [&_.max-w-4xl]:!min-h-0 [&_.flex-1]:!h-auto">
             <h2 className="text-xl font-bold mb-6">Top Claims</h2>
-            <StakeDistribution
-              triplesData={previewTriplesData}
-              userAddress={userAddress}
-            />
+            {previewTriplesData?.triples.length ? (
+              <StakeDistribution
+                triplesData={previewTriplesData}
+                userAddress={userAddress}
+              />
+            ) : (
+              <div className="text-gray-400 text-center py-8">
+                No submissions for this hackathon yet.
+              </div>
+            )}
             <div className="mt-6 flex justify-center">
               <Link
                 to={`/app/hackathon/${id}/vote`}
@@ -142,7 +144,7 @@ export default function Overview() {
 
       {/* Activity Log Preview */}
       <section className="bg-gray-800 rounded-lg shadow text-white">
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <Suspense
             fallback={
               <div className="space-y-6">
@@ -162,9 +164,20 @@ export default function Overview() {
               </div>
             }
           >
-            <h2 className="text-xl font-bold mb-4">Activity Log</h2>
-            <div className="text-gray-400 text-center py-8">
-              Activity Log coming soon...
+            <ActivityFeed
+              hackathonId={id}
+              compact
+              limit={5}
+              title="Activity Log"
+            />
+            <div className="mt-3 text-right">
+              <Link
+                to="../activity"
+                relative="path"
+                className="text-sm text-blue-400 hover:text-blue-300"
+              >
+                See full activity log →
+              </Link>
             </div>
           </Suspense>
         </div>
@@ -172,7 +185,7 @@ export default function Overview() {
 
       {/* Graph Preview */}
       <section className="bg-gray-800 rounded-lg shadow text-white">
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <Suspense
             fallback={
               <div className="space-y-6">

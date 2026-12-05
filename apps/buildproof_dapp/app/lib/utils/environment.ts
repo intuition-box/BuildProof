@@ -1,63 +1,37 @@
-import process from 'process'
-
-import { Address } from 'viem'
-import { base, baseSepolia, type mainnet } from 'viem/chains'
+import { INTUITION_NETWORKS, type IntuitionNetwork } from '@lib/intuition/network'
+import type { Address } from 'viem'
 
 import logger from './logger'
 
-const alchemyRpcUrlBaseSepolia =
-  typeof window !== 'undefined'
-    ? window.ENV?.ALCHEMY_BASE_SEPOLIA_RPC_URL
-    : process.env.ALCHEMY_BASE_SEPOLIA_RPC_URL
-
-const alchemyRpcUrlBaseMainnet =
-  typeof window !== 'undefined'
-    ? window.ENV?.ALCHEMY_BASE_RPC_URL
-    : process.env.ALCHEMY_BASE_RPC_URL
-
-const multiVaultContractAddressBaseMainnet =
-  typeof window !== 'undefined'
-    ? window.ENV?.MULTIVAULT_ADDRESS_BASE_MAINNET
-    : process.env.MULTIVAULT_ADDRESS_BASE_MAINNET
-
-const multiVaultContractAddressBaseSepolia =
-  typeof window !== 'undefined'
-    ? window.ENV?.MULTIVAULT_ADDRESS_BASE_SEPOLIA
-    : process.env.MULTIVAULT_ADDRESS_BASE_SEPOLIA
-
-type ChainId = typeof base.id | typeof baseSepolia.id | typeof mainnet.id
-
+/**
+ * Chain config per deploy environment — Intuition V2 (Intuition L3).
+ * development / staging → testnet, production → mainnet.
+ */
 export type ChainConfig = {
-  chainId: ChainId
+  chainId: number
   name: string
-  alchemyRpcUrl: string
-  contractAddress: `0x${string}`
+  rpcUrl: string
+  contractAddress: Address
+  network: IntuitionNetwork
 }
 
 export type ChainEnv = 'development' | 'staging' | 'production'
 
 export const DEFAULT_CHAIN_ENV = 'development'
 
+const toChainConfig = (network: IntuitionNetwork): ChainConfig => ({
+  chainId: network.chain.id,
+  name: network.chain.name,
+  rpcUrl: network.chain.rpcUrls.default.http[0],
+  contractAddress: network.multivault,
+  network,
+})
+
 export const getChainEnvConfig = (env: string): ChainConfig => {
   const chainOptions: Record<ChainEnv, ChainConfig> = {
-    development: {
-      chainId: baseSepolia.id,
-      name: baseSepolia.name,
-      alchemyRpcUrl: alchemyRpcUrlBaseSepolia,
-      contractAddress: multiVaultContractAddressBaseSepolia as Address,
-    },
-    staging: {
-      chainId: base.id,
-      name: base.name,
-      alchemyRpcUrl: alchemyRpcUrlBaseMainnet,
-      contractAddress: multiVaultContractAddressBaseMainnet as Address,
-    },
-    production: {
-      chainId: base.id,
-      name: base.name,
-      alchemyRpcUrl: alchemyRpcUrlBaseMainnet,
-      contractAddress: multiVaultContractAddressBaseMainnet as Address,
-    },
+    development: toChainConfig(INTUITION_NETWORKS.testnet),
+    staging: toChainConfig(INTUITION_NETWORKS.testnet),
+    production: toChainConfig(INTUITION_NETWORKS.mainnet),
   }
 
   if (!env) {

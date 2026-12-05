@@ -1,7 +1,9 @@
 import axios from 'axios'
 
 const PINATA_JWT = import.meta.env.VITE_PINATA_JWT_KEY
-const PINATA_GATEWAY = import.meta.env.VITE_IPFS_GATEWAY
+// Same default as useHackathons: a bare host, no scheme.
+const PINATA_GATEWAY =
+  (import.meta.env.VITE_IPFS_GATEWAY as string | undefined) || 'gateway.pinata.cloud'
 
 interface PinataResponse {
   IpfsHash: string

@@ -4,9 +4,11 @@ import { Button, Input } from '@0xintuition/buildproof_ui'
 
 import { useFetcher } from '@remix-run/react'
 
+// Intuition V2: atom/triple ids are bytes32 term ids (0x + 64 hex chars).
 type VerifyResponse = {
   exists: boolean
-  id?: string
+  id?: string | null
+  error?: string
   atoms?: {
     subject: string
     predicate: string
@@ -102,16 +104,16 @@ export default function VerifyPage() {
   const isLoading = fetcher.state === 'submitting'
 
   return (
-    <div className="container mx-auto p-4 space-y-8">
+    <div className="space-y-8 py-4">
       <div className="space-y-4">
         <h2 className="text-xl font-bold">Vérifier un Atom</h2>
-        <div className="flex gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:gap-4">
           <input
             type="text"
             value={atomValue}
             onChange={(e) => setAtomValue(e.target.value)}
             placeholder="String de l'atom"
-            className="flex-1 p-2 border rounded text-black"
+            className="min-w-0 flex-1 rounded border p-2 text-black"
             disabled={isLoading}
           />
           <Button onClick={handleVerifyAtom} disabled={isLoading}>
@@ -136,6 +138,14 @@ export default function VerifyPage() {
                   {atomResult.data.exists ? 'Existe' : "N'existe pas"}
                 </span>
               </div>
+              {atomResult.data.error && (
+                <div className="text-red-400">{atomResult.data.error}</div>
+              )}
+              {atomResult.data.id && (
+                <div className="break-all font-mono text-sm">
+                  Term ID: {atomResult.data.id}
+                </div>
+              )}
             </div>
           )
         )}
@@ -143,29 +153,29 @@ export default function VerifyPage() {
 
       <div className="space-y-4">
         <h2 className="text-xl font-bold">Vérifier un Triple</h2>
-        <div className="flex gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:gap-4">
           <input
             type="text"
             value={subjectId}
             onChange={(e) => setSubjectId(e.target.value)}
-            placeholder="ID du sujet"
-            className="flex-1 p-2 border rounded text-black"
+            placeholder="ID du sujet (bytes32 0x…)"
+            className="min-w-0 flex-1 rounded border p-2 text-black"
             disabled={isLoading}
           />
           <input
             type="text"
             value={predicateId}
             onChange={(e) => setPredicateId(e.target.value)}
-            placeholder="ID du prédicat"
-            className="flex-1 p-2 border rounded text-black"
+            placeholder="ID du prédicat (bytes32 0x…)"
+            className="min-w-0 flex-1 rounded border p-2 text-black"
             disabled={isLoading}
           />
           <input
             type="text"
             value={objectId}
             onChange={(e) => setObjectId(e.target.value)}
-            placeholder="ID de l'objet"
-            className="flex-1 p-2 border rounded text-black"
+            placeholder="ID de l'objet (bytes32 0x…)"
+            className="min-w-0 flex-1 rounded border p-2 text-black"
             disabled={isLoading}
           />
           <Button onClick={handleVerifyTriple} disabled={isLoading}>
@@ -190,9 +200,14 @@ export default function VerifyPage() {
                   {tripleResult.data.exists ? 'Existe' : "N'existe pas"}
                 </span>
               </div>
+              {tripleResult.data.error && (
+                <div className="text-red-400">{tripleResult.data.error}</div>
+              )}
               {tripleResult.data.exists && tripleResult.data.atoms && (
                 <div className="mt-4 space-y-3">
-                  <div className="font-medium">ID: {tripleResult.data.id}</div>
+                  <div className="font-medium break-all font-mono text-sm">
+                    ID: {tripleResult.data.id}
+                  </div>
                   <div className="break-all">
                     <span className="font-medium">Sujet:</span>{' '}
                     {tripleResult.data.atoms.subject}
@@ -268,6 +283,14 @@ export default function VerifyPage() {
                   {hackathonResult.data.exists ? 'Existe' : "N'existe pas"}
                 </span>
               </div>
+              {hackathonResult.data.error && (
+                <div className="text-red-400">{hackathonResult.data.error}</div>
+              )}
+              {hackathonResult.data.id && (
+                <div className="break-all font-mono text-sm">
+                  Term ID: {hackathonResult.data.id}
+                </div>
+              )}
             </div>
           )
         )}

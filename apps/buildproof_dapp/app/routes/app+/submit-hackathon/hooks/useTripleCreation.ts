@@ -1,124 +1,94 @@
-import { multivaultAbi } from '@lib/abis/multivault'
-import { useBatchCreateTriple } from '@lib/hooks/useBatchCreateTriple'
-import { MULTIVAULT_CONTRACT_ADDRESS } from 'app/consts'
-import { VALUE_PER_TRIPLE } from '@routes/app+/submit-hackathon/utils/constants'
-import type { Prize, TripleToCreate } from '@routes/app+/submit-hackathon/utils/types'
-import { usePublicClient } from 'wagmi'
+import { findCanonicalAtomByLabel } from '@lib/intuition/atoms'
+import { useMultivault, type TripleInput } from '@lib/intuition/multivault'
+import type { TripleToCreate } from '@routes/app+/submit-hackathon/utils/types'
+import { TAG_PREDICATE_LABEL } from 'app/consts'
+import type { Hex } from 'viem'
 
+const REQUIRED_ROLES = [
+  'hackathon',
+  'starts_on',
+  'starts_on_date',
+  'ends_on',
+  'ends_on_date',
+  'total_cash_prize',
+  'total_cash_prize_amount',
+  'buildproof_test',
+] as const
+
+const PRIZE_ROLES = [
+  'first_place',
+  'second_place',
+  'third_place',
+  'other_place_a',
+  'other_place_b',
+]
+
+/**
+ * Intuition V2 triple creation for the hackathon form.
+ * The "has tag" predicate is the canonical V2 atom resolved by label on the
+ * graph (V1 hard-coded vault id 3).
+ */
 export const useTripleCreation = () => {
-  const publicClient = usePublicClient()
-  const { writeContractAsync: writeBatchCreateTriple } = useBatchCreateTriple()
+  const { tripleIdOf, termExists, ensureTriples } = useMultivault()
 
   const checkTripleExists = async (
-    subject: string | number | bigint,
-    predicate: string | number | bigint,
-    object: string | number | bigint,
-  ): Promise<bigint | null> => {
-    if (!publicClient) return null
-
-    try {
-      const exists = (await publicClient.readContract({
-        address: MULTIVAULT_CONTRACT_ADDRESS,
-        abi: multivaultAbi,
-        functionName: 'isTriple',
-        args: [
-          BigInt(subject.toString()),
-          BigInt(predicate.toString()),
-          BigInt(object.toString()),
-        ],
-      })) as boolean
-
-      return exists ? 1n : null
-    } catch (error) {
-      console.error('Error checking triple:', error)
-      return null
-    }
+    subjectId: Hex,
+    predicateId: Hex,
+    objectId: Hex,
+  ): Promise<Hex | null> => {
+    const id = await tripleIdOf({ subjectId, predicateId, objectId })
+    return (await termExists(id)) ? id : null
   }
 
-  const createTriples = async (atomIds: { [key: string]: bigint }) => {
-    // Vérifier que tous les IDs nécessaires sont présents
-    const requiredKeys = [
-      'hackathon',
-      'starts_on',
-      'starts_on_date',
-      'ends_on',
-      'ends_on_date',
-      'total_cash_prize',
-      'total_cash_prize_amount',
-      'buildproof_test',
-    ]
+  const resolveHasTagPredicate = async (): Promise<Hex> => {
+    const atom = await findCanonicalAtomByLabel(TAG_PREDICATE_LABEL)
+    if (!atom) {
+      throw new Error(
+        `No canonical "${TAG_PREDICATE_LABEL}" predicate found on Intuition`,
+      )
+    }
+    return atom.term_id as Hex
+  }
 
-    for (const key of requiredKeys) {
-      if (!atomIds[key]) {
-        throw new Error(`Missing required ID for ${key}`)
-      }
+  const createTriples = async (
+    atomIds: Record<string, Hex>,
+  ): Promise<TripleToCreate[]> => {
+    for (const role of REQUIRED_ROLES) {
+      if (!atomIds[role]) throw new Error(`Missing required ID for ${role}`)
     }
 
-    const triplesToCreate: TripleToCreate[] = [
-      // Hackathon has tag BuildProof test
+    const hasTag = await resolveHasTagPredicate()
+    const hackathon = atomIds['hackathon']
+
+    const triples: TripleToCreate[] = [
+      // Hackathon has tag "BuildProof test" → listed on the home page
+      { subjectId: hackathon, predicateId: hasTag, objectId: atomIds['buildproof_test'] },
+      { subjectId: hackathon, predicateId: atomIds['starts_on'], objectId: atomIds['starts_on_date'] },
+      { subjectId: hackathon, predicateId: atomIds['ends_on'], objectId: atomIds['ends_on_date'] },
       {
-        subjectId: atomIds['hackathon'],
-        predicateId: 3n, // has_tag est toujours 3n
-        objectId: atomIds['buildproof_test'],
-      },
-      // Hackathon starts_on date
-      {
-        subjectId: atomIds['hackathon'],
-        predicateId: atomIds['starts_on'],
-        objectId: atomIds['starts_on_date'],
-      },
-      // Hackathon ends_on date
-      {
-        subjectId: atomIds['hackathon'],
-        predicateId: atomIds['ends_on'],
-        objectId: atomIds['ends_on_date'],
-      },
-      // Hackathon total cash prize
-      {
-        subjectId: atomIds['hackathon'],
+        subjectId: hackathon,
         predicateId: atomIds['total_cash_prize'],
         objectId: atomIds['total_cash_prize_amount'],
       },
     ]
 
-    // Ajouter les triples pour chaque prix
-    const prizeTypes = [
-      'first_place',
-      'second_place',
-      'third_place',
-      'other_place_a',
-      'other_place_b',
-    ]
-
-    for (const prizeType of prizeTypes) {
-      if (atomIds[prizeType] && atomIds[`${prizeType}_amount`]) {
-        triplesToCreate.push({
-          subjectId: atomIds['hackathon'],
-          predicateId: atomIds[prizeType],
-          objectId: atomIds[`${prizeType}_amount`],
+    for (const role of PRIZE_ROLES) {
+      if (atomIds[role] && atomIds[`${role}_amount`]) {
+        triples.push({
+          subjectId: hackathon,
+          predicateId: atomIds[role],
+          objectId: atomIds[`${role}_amount`],
         })
       }
     }
 
-    console.log('Final triples to create:', triplesToCreate)
-
-    return triplesToCreate
+    return triples
   }
 
+  /** Creates every missing triple in one `createTriples` transaction (waits for it). */
   const batchCreateTriple = async (triples: TripleToCreate[]) => {
-    const hash = await writeBatchCreateTriple({
-      address: MULTIVAULT_CONTRACT_ADDRESS,
-      abi: multivaultAbi,
-      functionName: 'batchCreateTriple',
-      args: [
-        triples.map((t) => t.subjectId),
-        triples.map((t) => t.predicateId),
-        triples.map((t) => t.objectId),
-      ],
-      value: VALUE_PER_TRIPLE * BigInt(triples.length),
-    })
-
-    return hash
+    const { ids, hash } = await ensureTriples(triples as TripleInput[])
+    return { ids, hash }
   }
 
   return {

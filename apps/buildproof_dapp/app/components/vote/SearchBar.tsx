@@ -113,9 +113,10 @@ export const SearchBar = ({ onSearch, initialValues }: SearchBarProps) => {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <div className="flex items-center gap-2 flex-1">
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {/* stacked on phones, one row from sm up */}
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-3 [&>*]:min-w-0 [&>*]:w-full">
           <ClaimInput
             value={inputValues.subject}
             onChange={(value) => handleValueChange('subject', value)}
@@ -146,12 +147,11 @@ export const SearchBar = ({ onSearch, initialValues }: SearchBarProps) => {
           </button>
         )}
       </div>
-      <div className="flex w-full">
+      <div className="flex">
         <Button
           variant="secondary"
-          size="sm"
           onClick={handleSearch}
-          className="w-full"
+          className="w-full sm:w-auto sm:px-6"
         >
           Apply
         </Button>

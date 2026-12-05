@@ -1,31 +1,18 @@
 import { HackathonNavbar } from '@components/hackathon/hackathonNavbar'
-import { json, LoaderFunctionArgs, redirect } from '@remix-run/node'
+import { json, LoaderFunctionArgs } from '@remix-run/node'
 import { Outlet, useLoaderData, useParams } from '@remix-run/react'
-import { requireUser } from '@server/auth'
+import { getUser } from '@server/auth'
 import { ErrorPage } from 'app/components/error-page'
-import { PATHS } from 'app/config/paths'
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  try {
-    const user = await requireUser(request)
-    const { id } = params
-
-    if (!id) {
-      throw new Error('Hackathon ID is required')
-    }
-
-    if (!user || !user.wallet?.address) {
-      return redirect(PATHS.LOGIN)
-    }
-
-    return json({
-      userAddress: user.wallet.address,
-      atomId: parseInt(id),
-    })
-  } catch (error) {
-    console.error('Error in hackathon loader:', error)
-    return redirect(PATHS.LOGIN)
-  }
+  // Read-only pages: open to everyone. The wallet (if connected) is only
+  // used to show the visitor's own positions.
+  const user = await getUser(request)
+  return json({
+    userAddress: user?.wallet?.address ?? null,
+    // bytes32 term_id of the hackathon atom (V2) — never parse it as a number
+    atomId: params.id ?? '',
+  })
 }
 
 export default function HackathonPage() {
@@ -37,11 +24,11 @@ export default function HackathonPage() {
   }
 
   return (
-    <div className="flex flex-col items-center w-full">
-      <div className="w-full max-w-[1200px] mx-auto px-4 mb-4 mt-2">
+    <div className="flex w-full flex-col">
+      <div className="mb-4 mt-2 w-full">
         <HackathonNavbar />
       </div>
-      <div className="w-full max-w-[1200px] mx-auto px-4">
+      <div className="w-full">
         <Outlet context={loaderData} />
       </div>
     </div>

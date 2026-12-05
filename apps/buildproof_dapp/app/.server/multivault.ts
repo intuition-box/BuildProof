@@ -1,33 +1,134 @@
-import {
-  createMultiVaultContract,
-  getMultivaultContract,
-  publicClient,
-} from '@server/viem'
+import { multivaultV2Abi } from '@lib/intuition/abi'
+import { getMultivaultContract, multiVaultContract, publicClient } from '@server/viem'
 import {
   IdentityVaultDetailsType,
   MultivaultConfig,
   VaultDetailsType,
 } from 'app/types'
-import { formatUnits, parseUnits, type Address } from 'viem'
+import {
+  formatUnits,
+  isAddress,
+  isHex,
+  parseAbi,
+  size,
+  type Address,
+  type Hex,
+} from 'viem'
 
-interface MulticallResponse {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  result?: any
-  error?: Error
-  status: 'failure' | 'success'
+/**
+ * Server-side Intuition V2 MultiVault reads.
+ *
+ * V1 → V2:
+ *  - vault ids are bytes32 term ids (never BigInt)
+ *  - vaults(id) / currentSharePrice(id) take a bonding-curve id
+ *    (getBondingCurveConfig().defaultCurveId)
+ *  - vaultFees(id) → getVaultFees() (global), generalConfig() → getGeneralConfig()
+ *  - atomConfig()/tripleConfig() → getAtomConfig()/getTripleConfig() + getAtomCost()/getTripleCost()
+ *  - V1 per-user vault state → getShares(user, id, curve) + convertToAssets(id, curve, shares)
+ */
+
+// Extra V2 view fragments not in the shared ABI (verified live on testnet).
+const configAbi = parseAbi([
+  'function getAtomConfig() view returns ((uint256 atomCreationProtocolFee, uint256 atomWalletDepositFee))',
+  'function getTripleConfig() view returns ((uint256 tripleCreationProtocolFee, uint256 atomDepositFractionForTriple))',
+])
+
+/** True when `id` is a bytes32 hex term id. */
+export function isTermId(id: unknown): id is Hex {
+  return typeof id === 'string' && isHex(id) && size(id) === 32
 }
 
-interface TripleAtoms {
-  subjectId: bigint
-  predicateId: bigint
-  objectId: bigint
+function assertTermId(id: string, label = 'term id'): Hex {
+  if (!isTermId(id)) {
+    throw new Error(`Invalid ${label}: expected a bytes32 hex string`)
+  }
+  return id
 }
 
-interface TripleHash {
-  hash: `0x${string}`
+/** MultiVault to read from: the given address if valid, else the configured one. */
+function mvFor(contract?: string) {
+  return {
+    address:
+      contract && isAddress(contract)
+        ? (contract as Address)
+        : multiVaultContract.address,
+    abi: multivaultV2Abi,
+  } as const
 }
 
-const baseVault = BigInt(0)
+const ratio = (fee: bigint, denominator: bigint) =>
+  denominator === 0n ? 0 : Number(fee) / Number(denominator)
+
+async function readGlobalConfig(contract?: string) {
+  const mv = mvFor(contract)
+  const [general, fees, curve, atomCost, tripleCost, atomConfig, tripleConfig] =
+    await Promise.all([
+      publicClient.readContract({ ...mv, functionName: 'getGeneralConfig' }),
+      publicClient.readContract({ ...mv, functionName: 'getVaultFees' }),
+      publicClient.readContract({ ...mv, functionName: 'getBondingCurveConfig' }),
+      publicClient.readContract({ ...mv, functionName: 'getAtomCost' }),
+      publicClient.readContract({ ...mv, functionName: 'getTripleCost' }),
+      publicClient.readContract({
+        address: mv.address,
+        abi: configAbi,
+        functionName: 'getAtomConfig',
+      }),
+      publicClient.readContract({
+        address: mv.address,
+        abi: configAbi,
+        functionName: 'getTripleConfig',
+      }),
+    ])
+  return {
+    mv,
+    general,
+    fees,
+    curveId: curve.defaultCurveId,
+    atomCost,
+    tripleCost,
+    atomConfig,
+    tripleConfig,
+  }
+}
+
+async function readVault(
+  mv: ReturnType<typeof mvFor>,
+  termId: Hex,
+  curveId: bigint,
+  wallet?: Address,
+) {
+  const [[totalAssets, totalShares], sharePrice, userShares] =
+    await Promise.all([
+      publicClient.readContract({
+        ...mv,
+        functionName: 'getVault',
+        args: [termId, curveId],
+      }),
+      publicClient.readContract({
+        ...mv,
+        functionName: 'currentSharePrice',
+        args: [termId, curveId],
+      }),
+      wallet
+        ? publicClient.readContract({
+            ...mv,
+            functionName: 'getShares',
+            args: [wallet, termId, curveId],
+          })
+        : Promise.resolve(undefined),
+    ])
+  const userAssets =
+    userShares === undefined
+      ? undefined
+      : userShares === 0n
+        ? 0n
+        : await publicClient.readContract({
+            ...mv,
+            functionName: 'convertToAssets',
+            args: [termId, curveId, userShares],
+          })
+  return { totalAssets, totalShares, sharePrice, userShares, userAssets }
+}
 
 export async function getVaultDetails(
   contract: string,
@@ -35,232 +136,87 @@ export async function getVaultDetails(
   wallet?: Address,
   counterVault?: string,
 ) {
-  const multiVaultContract = createMultiVaultContract(contract)
+  const termId = assertTermId(vid, 'vaultId')
+  const counterId = counterVault
+    ? assertTermId(counterVault, 'counterVault')
+    : undefined
 
-  const coreContractConfigs = [
-    {
-      ...multiVaultContract,
-      functionName: 'vaults',
-      args: [vid],
-    },
-    {
-      ...multiVaultContract,
-      functionName: 'currentSharePrice',
-      args: [vid],
-    },
-    {
-      ...multiVaultContract,
-      functionName: 'vaultFees',
-      args: [0],
-    },
-    {
-      ...multiVaultContract,
-      functionName: 'generalConfig',
-      args: [],
-    },
-    {
-      ...multiVaultContract,
-      functionName: 'atomConfig',
-      args: [],
-    },
-  ]
+  const cfg = await readGlobalConfig(contract)
+  const { general, fees, curveId } = cfg
+  const [vault, counter] = await Promise.all([
+    readVault(cfg.mv, termId, curveId, wallet),
+    counterId
+      ? readVault(cfg.mv, counterId, curveId, wallet)
+      : Promise.resolve(undefined),
+  ])
 
-  const coreContractConfigsLength = coreContractConfigs.length
-
-  if (wallet) {
-    coreContractConfigs.push({
-      ...multiVaultContract,
-      functionName: 'getVaultStateForUser',
-      args: [vid, wallet],
-    })
-  }
-
-  if (counterVault) {
-    coreContractConfigs.push(
-      {
-        ...multiVaultContract,
-        functionName: 'tripleConfig',
-        args: [],
-      },
-      {
-        ...multiVaultContract,
-        functionName: 'vaults',
-        args: [counterVault],
-      },
-      {
-        ...multiVaultContract,
-        functionName: 'currentSharePrice',
-        args: [counterVault],
-      },
-    )
-  }
-
-  if (wallet && counterVault) {
-    coreContractConfigs.push({
-      ...multiVaultContract,
-      functionName: 'getVaultStateForUser',
-      args: [counterVault, wallet],
-    })
-  }
-
-  const resp: MulticallResponse[] = await publicClient.multicall({
-    contracts: coreContractConfigs,
-  })
-  const totalAssets = resp[0].result[0] as bigint
-  const formattedTotalAssets = formatUnits(totalAssets, 18)
-  const totalConviction = resp[0].result[1] as bigint
-  const formattedTotalConviction = formatUnits(totalConviction, 18)
-  const convictionPrice = resp[1].result as bigint
-  const formattedConvictionPrice = formatUnits(convictionPrice, 18)
-  const entryFee = resp[2].result[0] as bigint
-  const exitFee = resp[2].result[1] as bigint
-  const protocolFee = resp[2].result[2] as bigint
-  const admin = resp[3].result[0] as string
-  const protocolVault = resp[3].result[1] as string
-  const feeDenominator = resp[3].result[2] as bigint
-  const minDeposit = resp[3].result[3] as bigint
-  const formattedMinDeposit = formatUnits(minDeposit, 18)
-  const minShare = resp[3].result[4] as bigint
-  const formattedMinShare = formatUnits(minShare, 18)
-  const atomCost = resp[4].result[0] as bigint
-  const formattedAtomCost = formatUnits(atomCost, 18)
-  const atomCreationFee = resp[4].result[1] as bigint
-  const formattedAtomCreationFee = formatUnits(atomCreationFee, 18)
-  const formattedProtocolFee =
-    +formatUnits(protocolFee, 18) / +formatUnits(feeDenominator, 18)
-  const formattedEntryFee =
-    +formatUnits(entryFee, 18) / +formatUnits(feeDenominator, 18)
-  const formattedExitFee =
-    +formatUnits(exitFee, 18) / +formatUnits(feeDenominator, 18)
-
-  let currentIndex = coreContractConfigsLength
-
-  let userConviction: string = '',
-    formattedUserConviction: string = '',
-    userConvictionValue: string = '',
-    formattedUserConvictionValue: string = ''
-
-  if (wallet) {
-    userConviction = resp[currentIndex].result[0].toString()
-    formattedUserConviction = formatUnits(BigInt(userConviction), 18)
-    userConvictionValue = resp[currentIndex].result[1].toString()
-    formattedUserConvictionValue = formatUnits(BigInt(userConvictionValue), 18)
-    currentIndex++
-  }
-
-  let tripleCreationFee,
-    formattedTripleCreationFee,
-    atomDepositFractionOnTripleCreation,
-    formattedAtomDepositFractionOnTripleCreation,
-    atomDepositFractionForTriple,
-    formattedAtomDepositFractionForTriple,
-    totalAssetsAgainst,
-    formattedTotalAssetsAgainst,
-    totalConvictionAgainst,
-    formattedTotalConvictionAgainst,
-    convictionPriceAgainst,
-    formattedConvictionPriceAgainst
-
-  if (counterVault) {
-    tripleCreationFee = resp[currentIndex].result[0] as bigint
-    formattedTripleCreationFee = formatUnits(tripleCreationFee, 18)
-    atomDepositFractionOnTripleCreation = resp[currentIndex].result[1] as bigint
-    formattedAtomDepositFractionOnTripleCreation = formatUnits(
-      atomDepositFractionOnTripleCreation,
-      18,
-    )
-    atomDepositFractionForTriple = resp[currentIndex].result[2] as bigint
-    formattedAtomDepositFractionForTriple =
-      +formatUnits(atomDepositFractionForTriple, 18) /
-      +formatUnits(feeDenominator, 18)
-    currentIndex++
-    totalAssetsAgainst = resp[currentIndex].result[0] as bigint
-    formattedTotalAssetsAgainst = formatUnits(totalAssetsAgainst, 18)
-    totalConvictionAgainst = resp[currentIndex].result[1] as bigint
-    formattedTotalConvictionAgainst = formatUnits(totalConvictionAgainst, 18)
-    currentIndex++
-    convictionPriceAgainst = resp[currentIndex].result as bigint
-    formattedConvictionPriceAgainst = formatUnits(convictionPriceAgainst, 18)
-    currentIndex++
-  }
-
-  let userConvictionAgainst,
-    formattedUserConvictionAgainst,
-    userConvictionValueAgainst,
-    formattedUserConvictionValueAgainst
-
-  if (wallet && counterVault) {
-    userConvictionAgainst = resp[currentIndex].result[0].toString()
-    formattedUserConvictionAgainst = formatUnits(
-      BigInt(userConvictionAgainst),
-      18,
-    )
-    userConvictionValueAgainst = resp[currentIndex].result[1].toString()
-    formattedUserConvictionValueAgainst = formatUnits(
-      BigInt(userConvictionValueAgainst),
-      18,
-    )
-  }
+  const feeDenominator = general.feeDenominator
+  const fmt = (v: bigint) => formatUnits(v, 18)
 
   return {
-    assets_sum: totalAssets.toString(),
-    formatted_assets_sum: formattedTotalAssets,
-    conviction_sum: totalConviction.toString(),
-    formatted_conviction_sum: formattedTotalConviction,
-    conviction_price: convictionPrice.toString(),
-    formatted_conviction_price: formattedConvictionPrice,
-    entry_fee: entryFee.toString(),
-    formatted_entry_fee: formattedEntryFee.toString(),
-    exit_fee: exitFee.toString(),
-    formatted_exit_fee: formattedExitFee.toString(),
-    protocol_fee: protocolFee.toString(),
-    formatted_protocol_fee: formattedProtocolFee.toString(),
-    admin,
-    protocol_vault: protocolVault,
+    assets_sum: vault.totalAssets.toString(),
+    formatted_assets_sum: fmt(vault.totalAssets),
+    conviction_sum: vault.totalShares.toString(),
+    formatted_conviction_sum: fmt(vault.totalShares),
+    conviction_price: vault.sharePrice.toString(),
+    formatted_conviction_price: fmt(vault.sharePrice),
+    entry_fee: fees.entryFee.toString(),
+    formatted_entry_fee: ratio(fees.entryFee, feeDenominator).toString(),
+    exit_fee: fees.exitFee.toString(),
+    formatted_exit_fee: ratio(fees.exitFee, feeDenominator).toString(),
+    protocol_fee: fees.protocolFee.toString(),
+    formatted_protocol_fee: ratio(fees.protocolFee, feeDenominator).toString(),
+    admin: general.admin,
+    // V2 has no protocol vault; the protocol multisig receives protocol fees.
+    protocol_vault: general.protocolMultisig,
     fee_denominator: feeDenominator.toString(),
-    min_deposit: minDeposit.toString(),
-    formatted_min_deposit: formattedMinDeposit,
-    min_share: minShare.toString(),
-    formatted_min_share: formattedMinShare,
-    atom_cost: atomCost.toString(),
-    formatted_atom_cost: formattedAtomCost,
-    atom_creation_fee: atomCreationFee.toString(),
-    formatted_atom_creation_fee: formattedAtomCreationFee,
+    min_deposit: general.minDeposit.toString(),
+    formatted_min_deposit: fmt(general.minDeposit),
+    min_share: general.minShare.toString(),
+    formatted_min_share: fmt(general.minShare),
+    atom_cost: cfg.atomCost.toString(),
+    formatted_atom_cost: fmt(cfg.atomCost),
+    triple_cost: cfg.tripleCost.toString(),
+    formatted_triple_cost: fmt(cfg.tripleCost),
+    atom_creation_fee: cfg.atomConfig.atomCreationProtocolFee.toString(),
+    formatted_atom_creation_fee: fmt(cfg.atomConfig.atomCreationProtocolFee),
     ...(wallet
       ? {
-          user_conviction: userConviction.toString(),
-          formatted_user_conviction: formattedUserConviction,
-          user_assets: userConvictionValue?.toString(),
-          formatted_user_assets: formattedUserConvictionValue,
+          user_conviction: (vault.userShares ?? 0n).toString(),
+          formatted_user_conviction: fmt(vault.userShares ?? 0n),
+          user_assets: (vault.userAssets ?? 0n).toString(),
+          formatted_user_assets: fmt(vault.userAssets ?? 0n),
         }
       : {}),
-    ...(counterVault
+    ...(counter
       ? {
           isTriple: true,
-          triple_creation_fee: tripleCreationFee?.toString(),
-          formatted_triple_creation_fee: formattedTripleCreationFee,
-          atom_deposit_fraction_on_triple_creation:
-            atomDepositFractionOnTripleCreation?.toString(),
-          formatted_atom_deposit_fraction_on_triple_creation:
-            formattedAtomDepositFractionOnTripleCreation,
+          triple_creation_fee:
+            cfg.tripleConfig.tripleCreationProtocolFee.toString(),
+          formatted_triple_creation_fee: fmt(
+            cfg.tripleConfig.tripleCreationProtocolFee,
+          ),
+          // V1 atomDepositFractionOnTripleCreation has no V2 equivalent.
           atom_deposit_fraction_for_triple:
-            atomDepositFractionForTriple?.toString(),
-          formatted_atom_deposit_fraction_for_triple:
-            formattedAtomDepositFractionForTriple?.toString(),
-          against_assets_sum: totalAssetsAgainst?.toString(),
-          formatted_against_assets_sum: formattedTotalAssetsAgainst,
-          against_conviction_sum: totalConvictionAgainst?.toString(),
-          formatted_against_conviction_sum: formattedTotalConvictionAgainst,
-          against_conviction_price: convictionPriceAgainst?.toString(),
-          formatted_against_conviction_price: formattedConvictionPriceAgainst,
+            cfg.tripleConfig.atomDepositFractionForTriple.toString(),
+          formatted_atom_deposit_fraction_for_triple: ratio(
+            cfg.tripleConfig.atomDepositFractionForTriple,
+            feeDenominator,
+          ).toString(),
+          against_assets_sum: counter.totalAssets.toString(),
+          formatted_against_assets_sum: fmt(counter.totalAssets),
+          against_conviction_sum: counter.totalShares.toString(),
+          formatted_against_conviction_sum: fmt(counter.totalShares),
+          against_conviction_price: counter.sharePrice.toString(),
+          formatted_against_conviction_price: fmt(counter.sharePrice),
           ...(wallet
             ? {
-                user_conviction_against: userConvictionAgainst?.toString(),
-                formatted_user_conviction_against:
-                  formattedUserConvictionAgainst,
-                user_assets_against: userConvictionValueAgainst?.toString(),
-                formatted_user_assets_against:
-                  formattedUserConvictionValueAgainst,
+                user_conviction_against: (counter.userShares ?? 0n).toString(),
+                formatted_user_conviction_against: fmt(
+                  counter.userShares ?? 0n,
+                ),
+                user_assets_against: (counter.userAssets ?? 0n).toString(),
+                formatted_user_assets_against: fmt(counter.userAssets ?? 0n),
               }
             : {}),
         }
@@ -273,255 +229,137 @@ export async function getIdentityListDetails(
   vids: string[],
   wallet: Address,
 ): Promise<IdentityVaultDetailsType[]> {
-  const multiVaultContract = createMultiVaultContract(contract)
+  const cfg = await readGlobalConfig(contract)
+  const { general, fees, curveId } = cfg
+  const fmt = (v: bigint) => formatUnits(v, 18)
 
-  const identityDetailPromises = vids.map(async (vid) => {
-    const coreContractConfigs = [
-      {
-        ...multiVaultContract,
-        functionName: 'generalConfig',
-        args: [],
-      },
-      {
-        ...multiVaultContract,
-        functionName: 'atomConfig',
-        args: [],
-      },
-      {
-        ...multiVaultContract,
-        functionName: 'vaultFees',
-        args: [0],
-      },
-      {
-        ...multiVaultContract,
-        functionName: 'vaults',
-        args: [vid],
-      },
-      {
-        ...multiVaultContract,
-        functionName: 'currentSharePrice',
-        args: [vid],
-      },
-      {
-        ...multiVaultContract,
-        functionName: 'getVaultBalance',
-        args: [vid, wallet],
-      },
-    ]
-
-    const resp: MulticallResponse[] = await publicClient.multicall({
-      contracts: coreContractConfigs,
-    })
-
-    const admin = resp[0].result[0] as string
-    const protocolVault = resp[0].result[1] as string
-    const feeDenominator = resp[0].result[2] as bigint
-    const formattetdFeeDenominator = formatUnits(feeDenominator, 18)
-    const minDeposit = resp[0].result[3] as bigint
-    const formattedMinDeposit = formatUnits(minDeposit, 18)
-    const minShare = resp[0].result[4] as bigint
-    const formattedMinShare = formatUnits(minShare, 18)
-    const atomCost = resp[1].result[0] as bigint
-    const formattedAtomCost = formatUnits(atomCost, 18)
-    const atomCreationFee = resp[1].result[0] as bigint
-    const formattedAtomCreationFee = formatUnits(atomCreationFee, 18)
-    const atomEquityFee = resp[1].result[1] as bigint
-    const formattedAtomEquityFee = formatUnits(atomEquityFee, 18)
-    const entryFee = resp[2].result[0] as bigint
-    const formattedEntryFee = formatUnits(entryFee, 18)
-    const exitFee = resp[2].result[1] as bigint
-    const formattedExitFee = formatUnits(exitFee, 18)
-    const protocolFee = resp[2].result[2] as bigint
-    const formattedProtocolFee = formatUnits(protocolFee, 18)
-
-    const totalAssets = resp[3].result[0] as bigint
-    const formattedTotalAssets = formatUnits(totalAssets, 18)
-    const totalConviction = resp[3].result[1] as bigint
-    const formattedTotalConviction = formatUnits(totalConviction, 18)
-    const convictionPrice = resp[4].result as bigint
-    const formattedConvictionPrice = formatUnits(convictionPrice, 18)
-    const userConviction = resp[5].result.toString()
-    const formattedUserConviction = formatUnits(userConviction, 18)
-    const userConvictionValue = parseUnits(
-      (+formattedUserConviction * +formattedConvictionPrice).toString(),
-      18,
-    ).toString()
-    const formattedUserConvictionValue = formatUnits(
-      BigInt(userConvictionValue),
-      18,
-    )
-
-    return {
-      vault_id: vid,
-      assets_sum: totalAssets.toString(),
-      formatted_assets_sum: formattedTotalAssets,
-      conviction_sum: totalConviction.toString(),
-      formatted_conviction_sum: formattedTotalConviction,
-      conviction_price: convictionPrice.toString(),
-      formatted_conviction_price: formattedConvictionPrice,
-      user_conviction: userConviction,
-      formatted_user_conviction: formattedUserConviction,
-      user_assets: userConvictionValue,
-      formatted_user_assets: formattedUserConvictionValue,
-
-      entry_fee: entryFee.toString(),
-      formatted_entry_fee: formattedEntryFee,
-      exit_fee: exitFee.toString(),
-      formatted_exit_fee: formattedExitFee,
-      protocol_fee: protocolFee.toString(),
-      formatted_protocol_fee: formattedProtocolFee,
-      admin,
-      protocol_vault: protocolVault,
-      fee_denominator: feeDenominator.toString(),
-      formatted_fee_denominator: formattetdFeeDenominator,
-      min_deposit: minDeposit.toString(),
-      formatted_min_deposit: formattedMinDeposit,
-      min_share: minShare.toString(),
-      formatted_min_share: formattedMinShare,
-      atom_cost: atomCost.toString(),
-      formatted_atom_cost: formattedAtomCost,
-      atom_creation_fee: atomCreationFee.toString(),
-      formatted_atom_creation_fee: formattedAtomCreationFee,
-      atom_equity_fee: atomEquityFee.toString(),
-      formatted_atom_equity_fee: formattedAtomEquityFee,
-    } as IdentityVaultDetailsType
-  })
-
-  return Promise.all(identityDetailPromises)
+  return Promise.all(
+    vids.map(async (vid) => {
+      const termId = assertTermId(vid, 'vault id')
+      const vault = await readVault(cfg.mv, termId, curveId, wallet)
+      const userShares = vault.userShares ?? 0n
+      const userAssets = vault.userAssets ?? 0n
+      return {
+        vault_id: vid,
+        assets_sum: vault.totalAssets.toString(),
+        formatted_assets_sum: fmt(vault.totalAssets),
+        conviction_sum: vault.totalShares.toString(),
+        formatted_conviction_sum: fmt(vault.totalShares),
+        conviction_price: vault.sharePrice.toString(),
+        formatted_conviction_price: fmt(vault.sharePrice),
+        user_conviction: userShares.toString(),
+        formatted_user_conviction: fmt(userShares),
+        user_assets: userAssets.toString(),
+        formatted_user_assets: fmt(userAssets),
+        entry_fee: fees.entryFee.toString(),
+        formatted_entry_fee: fmt(fees.entryFee),
+        exit_fee: fees.exitFee.toString(),
+        formatted_exit_fee: fmt(fees.exitFee),
+        protocol_fee: fees.protocolFee.toString(),
+        formatted_protocol_fee: fmt(fees.protocolFee),
+        admin: general.admin,
+        protocol_vault: general.protocolMultisig,
+        fee_denominator: general.feeDenominator.toString(),
+        formatted_fee_denominator: fmt(general.feeDenominator),
+        min_deposit: general.minDeposit.toString(),
+        formatted_min_deposit: fmt(general.minDeposit),
+        min_share: general.minShare.toString(),
+        formatted_min_share: fmt(general.minShare),
+        atom_cost: cfg.atomCost.toString(),
+        formatted_atom_cost: fmt(cfg.atomCost),
+        atom_creation_fee: cfg.atomConfig.atomCreationProtocolFee.toString(),
+        formatted_atom_creation_fee: fmt(
+          cfg.atomConfig.atomCreationProtocolFee,
+        ),
+      } as IdentityVaultDetailsType
+    }),
+  )
 }
 
 export async function getMultiVaultConfig(contract: string) {
-  const multiVaultContract = createMultiVaultContract(contract)
-
-  const coreContractConfigs = [
-    {
-      ...multiVaultContract,
-      functionName: 'generalConfig',
-      args: [],
-    },
-    {
-      ...multiVaultContract,
-      functionName: 'vaultFees',
-      args: [0],
-    },
-    {
-      ...multiVaultContract,
-      functionName: 'atomConfig',
-      args: [],
-    },
-  ]
-
-  const resp: MulticallResponse[] = await publicClient.multicall({
-    contracts: coreContractConfigs,
-  })
-
-  const admin = resp[0].result[0] as `0x${string}`
-  const protocol_vault = resp[0].result[1] as `0x${string}`
-  const fee_denominator = resp[0].result[2] as bigint
-  const formatted_fee_denominator = formatUnits(fee_denominator, 18)
-  const min_deposit = resp[0].result[3] as bigint
-  const formatted_min_deposit = formatUnits(min_deposit, 18)
-  const min_share = resp[0].result[4] as bigint
-  const formatted_min_share = formatUnits(min_share, 18)
-  const entry_fee = resp[1].result[0] as bigint
-  const formatted_entry_fee = formatUnits(entry_fee, 18)
-  const exit_fee = resp[1].result[1] as bigint
-  const formatted_exit_fee = formatUnits(exit_fee, 18)
-  const protocol_fee = resp[1].result[2] as bigint
-  const formatted_protocol_fee = formatUnits(protocol_fee, 18)
-  const atom_cost = resp[2].result[0] as bigint
-  const formatted_atom_cost = formatUnits(atom_cost, 18)
-  const atom_creation_fee = resp[2].result[1] as bigint
-  const formatted_atom_creation_fee = formatUnits(atom_creation_fee, 18)
-
+  const { general, fees, atomCost, atomConfig } =
+    await readGlobalConfig(contract)
+  const fmt = (v: bigint) => formatUnits(v, 18)
   return {
-    admin,
-    protocol_vault,
-    fee_denominator: fee_denominator.toString(),
-    formatted_fee_denominator,
-    min_deposit: min_deposit.toString(),
-    formatted_min_deposit,
-    min_share: min_share.toString(),
-    formatted_min_share,
-    entry_fee: entry_fee.toString(),
-    formatted_entry_fee,
-    exit_fee: exit_fee.toString(),
-    formatted_exit_fee,
-    protocol_fee: protocol_fee.toString(),
-    formatted_protocol_fee,
-    atom_cost: atom_cost.toString(),
-    formatted_atom_cost,
-    atom_creation_fee: atom_creation_fee.toString(),
-    formatted_atom_creation_fee,
+    admin: general.admin,
+    protocol_vault: general.protocolMultisig,
+    fee_denominator: general.feeDenominator.toString(),
+    formatted_fee_denominator: fmt(general.feeDenominator),
+    min_deposit: general.minDeposit.toString(),
+    formatted_min_deposit: fmt(general.minDeposit),
+    min_share: general.minShare.toString(),
+    formatted_min_share: fmt(general.minShare),
+    entry_fee: fees.entryFee.toString(),
+    formatted_entry_fee: fmt(fees.entryFee),
+    exit_fee: fees.exitFee.toString(),
+    formatted_exit_fee: fmt(fees.exitFee),
+    protocol_fee: fees.protocolFee.toString(),
+    formatted_protocol_fee: fmt(fees.protocolFee),
+    atom_cost: atomCost.toString(),
+    formatted_atom_cost: fmt(atomCost),
+    atom_creation_fee: atomConfig.atomCreationProtocolFee.toString(),
+    formatted_atom_creation_fee: fmt(atomConfig.atomCreationProtocolFee),
   } as MultivaultConfig
 }
 
+/** [entryFee, exitFee, protocolFee] — global in V2. */
 export async function getFees() {
-  const [entryFee, exitFee, protocolFee] =
-    (await getMultivaultContract.read.vaultFees([baseVault])) as [
-      bigint, // entryFee
-      bigint, // exitFee
-      bigint, // protocolFee
-    ]
+  const { entryFee, exitFee, protocolFee } =
+    await getMultivaultContract.read.getVaultFees()
   return [entryFee, exitFee, protocolFee]
 }
 
+/** [admin, protocolMultisig, feeDenominator, minDeposit, minShare] */
 export async function getGeneralConfig() {
-  const [admin, protocolVault, feeDenominator, minDeposit, minShare] =
-    (await getMultivaultContract.read.generalConfig()) as [
-      string, // admin
-      string, // protocolVault
-      bigint, // feeDenominator
-      bigint, // minDeposit
-      bigint, // minShare
-    ]
-  return [admin, protocolVault, feeDenominator, minDeposit, minShare]
+  const g = await getMultivaultContract.read.getGeneralConfig()
+  return [g.admin, g.protocolMultisig, g.feeDenominator, g.minDeposit, g.minShare]
 }
 
 export async function getAtomCost() {
-  const atomCost = (await getMultivaultContract.read.getAtomCost()) as bigint
-  return atomCost
+  return getMultivaultContract.read.getAtomCost()
 }
 
 export async function getTripleCost() {
-  const tripleCost =
-    (await getMultivaultContract.read.getTripleCost()) as bigint
-  return tripleCost
+  return getMultivaultContract.read.getTripleCost()
 }
 
+/** [atomCreationProtocolFee, atomWalletDepositFee] */
 export async function getAtomConfig() {
-  const atomConfig = (await getMultivaultContract.read.atomConfig()) as bigint[]
-  return atomConfig
+  const c = await publicClient.readContract({
+    address: multiVaultContract.address,
+    abi: configAbi,
+    functionName: 'getAtomConfig',
+  })
+  return [c.atomCreationProtocolFee, c.atomWalletDepositFee]
 }
 
+/** [tripleCreationProtocolFee, atomDepositFractionForTriple] */
 export async function getTripleConfig() {
-  const tripleConfig =
-    (await getMultivaultContract.read.tripleConfig()) as bigint[]
-  return tripleConfig
+  const c = await publicClient.readContract({
+    address: multiVaultContract.address,
+    abi: configAbi,
+    functionName: 'getTripleConfig',
+  })
+  return [c.tripleCreationProtocolFee, c.atomDepositFractionForTriple]
 }
 
-export async function getTripleHashFromAtoms({
-  subjectId,
-  predicateId,
-  objectId,
-}: TripleAtoms): Promise<`0x${string}`> {
-  const tripleHashFromAtoms =
-    await getMultivaultContract.read.tripleHashFromAtoms([
-      subjectId,
-      predicateId,
-      objectId,
-    ])
-
-  return tripleHashFromAtoms as `0x${string}`
+/**
+ * V2 replacement for V1 triple-hash lookups: the triple id
+ * is deterministic from its three bytes32 term ids; check existence with
+ * {@link termExists}.
+ */
+export async function getTripleId(
+  subjectId: Hex,
+  predicateId: Hex,
+  objectId: Hex,
+): Promise<Hex> {
+  return getMultivaultContract.read.calculateTripleId([
+    assertTermId(subjectId, 'subjectId'),
+    assertTermId(predicateId, 'predicateId'),
+    assertTermId(objectId, 'objectId'),
+  ])
 }
 
-export async function getTriplesByHash({ hash }: TripleHash): Promise<bigint> {
-  if (!hash.startsWith('0x') || hash.length !== 66) {
-    throw new Error('Invalid hash format. Expected 0x-prefixed 32-byte hash.')
-  }
-  const result = (await getMultivaultContract.read.triplesByHash([
-    hash,
-  ])) as bigint
-
-  return result
+export async function termExists(termId: Hex): Promise<boolean> {
+  return getMultivaultContract.read.isTermCreated([assertTermId(termId)])
 }

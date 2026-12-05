@@ -1,5 +1,7 @@
 import { CurrencyType, StakeTVL } from '@0xintuition/buildproof_ui'
 
+import { CURRENCY_SYMBOL } from '@consts/general'
+
 interface FormattedStakeTVLProps {
   totalTVL: number
   tvlFor: number
@@ -17,7 +19,8 @@ export const FormattedStakeTVL = ({
   totalTVL,
   tvlFor,
   tvlAgainst,
-  currency = 'ETH',
+  // buildproof_ui types currency as 'ETH' only; it is just printed as a label
+  currency = CURRENCY_SYMBOL as CurrencyType,
   numPositionsFor,
   numPositionsAgainst,
 }: FormattedStakeTVLProps) => {

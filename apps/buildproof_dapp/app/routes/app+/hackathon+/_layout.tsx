@@ -20,7 +20,7 @@
 
 //     return json({
 //       userAddress: user.wallet.address,
-//       atomId: parseInt(id),
+//       atomId: id, // bytes32 term_id (V2)
 //     })
 //   } catch (error) {
 //     console.error('Error in hackathon loader:', error)

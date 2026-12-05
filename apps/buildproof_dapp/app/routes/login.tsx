@@ -1,48 +1,38 @@
+import { useEffect } from 'react'
+
 import { Text } from '@0xintuition/buildproof_ui'
 
-import PrivyLoginButton from '@client/privy-login-button'
-import { BuiltOnBase } from '@components/built-on-base'
-import { HeaderLogo } from '@components/header-logo'
-import logger from '@lib/utils/logger'
-import { User as PrivyUser } from '@privy-io/react-auth'
-import { json, type ActionFunctionArgs } from '@remix-run/node'
-import { Link, useSubmit } from '@remix-run/react'
+import { useAuth } from '@lib/hooks/useAuth'
+import { ConnectButton } from '@rainbow-me/rainbowkit'
+import { Link, useNavigate, useSearchParams } from '@remix-run/react'
 import { PATHS } from 'app/consts'
 
-export async function action({ request }: ActionFunctionArgs) {
-  logger('[Action] Entering login action')
-  const url = new URL(request.url)
-  const redirectUrl = url.searchParams.get('redirectTo') ?? PATHS.APP
-  logger('[Action] Redirecting to', redirectUrl)
-  return json({ success: true, redirectTo: redirectUrl })
+function safeRedirect(target: string | null) {
+  // Only allow same-origin relative paths.
+  return target && target.startsWith('/') && !target.startsWith('//')
+    ? target
+    : PATHS.APP
 }
 
 export default function Login() {
-  const submit = useSubmit()
+  const { authenticated } = useAuth()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const redirectTo = safeRedirect(searchParams.get('redirectTo'))
 
-  function handleLogin(
-    user: PrivyUser,
-    isNewUser: boolean,
-    wasAlreadyAuthenticated: boolean,
-  ) {
-    logger('user', user)
-    logger('isNewUser', isNewUser)
-    logger('wasAlreadyAuthenticated', wasAlreadyAuthenticated)
-
-    const formData = new FormData()
-    formData.append('userId', user.id)
-    submit(formData, { method: 'post' })
-  }
+  useEffect(() => {
+    if (authenticated) {
+      // Give WalletCookieSync a tick to write the cookie before loaders run.
+      const t = setTimeout(() => navigate(redirectTo, { replace: true }), 50)
+      return () => clearTimeout(t)
+    }
+  }, [authenticated, navigate, redirectTo])
 
   return (
     <div>
       <div className="flex flex-col justify-between h-screen w-full p-8">
-        <div className="flex flex-row justify-between w-full">
-          <HeaderLogo />
-          <div className="justify-end">
-            <BuiltOnBase />
-          </div>
-        </div>
+        {/* spacer: keeps the sign-in block vertically centred */}
+        <div aria-hidden />
         <div className="flex flex-col items-center">
           <Text variant="heading4" weight="semibold" className="mb-4">
             Sign in to BuildProof
@@ -50,7 +40,7 @@ export default function Login() {
           <Text variant="body" className="text-secondary-foreground/60 mb-10">
             Connect your wallet to get started
           </Text>
-          <PrivyLoginButton handleLogin={handleLogin} />
+          <ConnectButton showBalance={false} />
         </div>
         <div className="flex items-center justify-center max-sm:flex-col max-sm:gap-2 max-sm:items-center max-sm:text-center gap-1">
           <Text variant="body" className="text-secondary-foreground/60">

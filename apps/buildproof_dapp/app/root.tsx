@@ -22,12 +22,6 @@ import './styles/vote.css'
 import { useEffect } from 'react'
 
 import { Toaster } from '@0xintuition/buildproof_ui'
-import {
-  API_URL_DEV,
-  API_URL_PROD,
-  configureClient,
-} from '@0xintuition/graphql'
-
 import { ErrorPage } from '@components/error-page'
 import { getChainEnvConfig } from '@lib/utils/environment'
 import { CURRENT_ENV } from 'app/consts'
@@ -36,11 +30,7 @@ import { useAccount, useSwitchChain } from 'wagmi'
 
 import RootLayout from './layouts/root-layout'
 
-// Configure GraphQL client at module initialization using the URLs from the package
-// This can be updated to use the same environment approach that we use in Portal in the future, or leave up to the template user to configure however makes sense for their use case
-configureClient({
-  apiUrl: process.env.NODE_ENV === 'production' ? API_URL_PROD : API_URL_DEV,
-})
+// GraphQL: Intuition V2 indexer, see @lib/intuition (endpoint chosen by deploy env).
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
   return [
@@ -133,7 +123,7 @@ function App() {
       <Toaster position="top-right" />
       <ClientOnly>
         {() => (
-          <Providers privyAppId={env.PRIVY_APP_ID}>
+          <Providers>
             <AppLayout />
           </Providers>
         )}

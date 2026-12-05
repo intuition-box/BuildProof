@@ -1,74 +1,41 @@
-import { multivaultAbi } from '@lib/abis/multivault'
-import { relicsAbi } from '@lib/abis/relics'
-import {
-  CURRENT_ENV,
-  MULTIVAULT_CONTRACT_ADDRESS,
-  RELIC_CONTRACT_ADDRESS,
-} from 'app/consts'
-import {
-  createPublicClient,
-  getContract,
-  http,
-  PublicClient,
-  type Abi,
-} from 'viem'
-import { base, baseSepolia, mainnet } from 'viem/chains'
+import { multivaultV2Abi } from '@lib/intuition/abi'
+import { INTUITION } from '@lib/intuition/network'
+import { createPublicClient, getContract, http, type PublicClient } from 'viem'
+import { mainnet } from 'viem/chains'
 
+/** Public client on the Intuition L3 (testnet in dev, mainnet in prod). */
 export const publicClient: PublicClient = createPublicClient({
   batch: {
     multicall: true,
   },
-  chain: CURRENT_ENV === 'development' ? baseSepolia : base,
-  transport: http(
-    CURRENT_ENV === 'development'
-      ? process.env.ALCHEMY_BASE_SEPOLIA_RPC_URL
-      : process.env.ALCHEMY_BASE_RPC_URL,
-    {
-      fetchOptions: {
-        headers: {
-          Origin: process.env.ORIGIN_URL,
-        },
-      },
-    },
-  ),
+  chain: INTUITION.chain,
+  transport: http(),
 }) as PublicClient
 
+/**
+ * Ethereum mainnet client — only for ENS lookups and the Chainlink ETH price
+ * feed. Falls back to viem's default public RPC when no Alchemy URL is set.
+ */
 export const mainnetClient = createPublicClient({
   batch: {
     multicall: true,
   },
   chain: mainnet,
-  transport: http(process.env.ALCHEMY_MAINNET_RPC_URL),
+  transport: http(process.env.ALCHEMY_MAINNET_RPC_URL || undefined),
 })
 
+/** Intuition V2 MultiVault bound to the server client. */
 export const getMultivaultContract = getContract({
-  address: MULTIVAULT_CONTRACT_ADDRESS as `0x${string}`,
-  abi: multivaultAbi as Abi,
+  address: INTUITION.multivault,
+  abi: multivaultV2Abi,
   client: {
     public: publicClient,
   },
 })
 
-export const createMultiVaultContract = (contractAddress: string) =>
-  ({
-    address: contractAddress as `0x${string}`,
-    abi: multivaultAbi as Abi,
-  }) as const
-
 export const multiVaultContract = {
-  address: MULTIVAULT_CONTRACT_ADDRESS as `0x${string}`,
-  abi: multivaultAbi as Abi,
-} as const
-
-export const createRelicContract = () =>
-  ({
-    address: RELIC_CONTRACT_ADDRESS as `0x${string}`,
-    abi: relicsAbi as Abi,
-  }) as const
-
-export const relicContract = {
-  address: RELIC_CONTRACT_ADDRESS as `0x${string}`,
-  abi: relicsAbi as Abi,
+  address: INTUITION.multivault,
+  abi: multivaultV2Abi,
 } as const
 
 export const getEnsName = async (address: `0x${string}`) => {

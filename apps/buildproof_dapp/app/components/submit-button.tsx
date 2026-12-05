@@ -4,7 +4,6 @@ import { Button, Icon } from '@0xintuition/1ui'
 
 import { getChainEnvConfig } from '@lib/utils/environment'
 import { CURRENT_ENV } from 'app/consts'
-import { base, baseSepolia } from 'viem/chains'
 import { useAccount, useSwitchChain } from 'wagmi'
 
 interface SubmitButtonProps {
@@ -22,8 +21,7 @@ const SubmitButton: React.FC<SubmitButtonProps> = ({
 }) => {
   const { switchChain } = useSwitchChain()
   const { chain } = useAccount()
-  const correctChain =
-    chain?.id === (CURRENT_ENV === 'development' ? baseSepolia.id : base.id)
+  const correctChain = chain?.id === getChainEnvConfig(CURRENT_ENV).chainId
 
   const handleSwitch = () => {
     if (switchChain) {

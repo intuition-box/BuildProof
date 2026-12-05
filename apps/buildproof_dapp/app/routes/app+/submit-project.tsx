@@ -1,12 +1,12 @@
 import { useEffect } from 'react'
 
-import { usePrivy } from '@privy-io/react-auth'
+import { useAuth } from '@lib/hooks/useAuth'
 import { useNavigate } from '@remix-run/react'
 
 import { ProjectSubmission } from '../../components/project-submission/project-submission'
 
 export default function SubmitProject() {
-  const { authenticated, ready } = usePrivy()
+  const { authenticated, ready } = useAuth()
   const navigate = useNavigate()
 
   useEffect(() => {

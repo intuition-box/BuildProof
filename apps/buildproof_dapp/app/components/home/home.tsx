@@ -41,7 +41,7 @@ export function Home() {
     hackathons,
     isLoading: isLoadingHackathons,
     error,
-  } = useHackathons(adminAddresses)
+  } = useHackathons(adminAddresses, { enabled: !isLoadingAdmins })
 
   const filteredHackathons = hackathons.filter((hackathon) => {
     const matchesStatus =
@@ -88,21 +88,37 @@ export function Home() {
           Available Hackathons
         </Text>
         <div className="mt-4">
-          <Text>Chargement des hackathons...</Text>
+          <Text>Loading hackathons...</Text>
         </div>
       </div>
     )
   }
 
-  if (error instanceof Error) {
+  if (error) {
+    console.error('Error loading hackathons:', error)
     return (
       <div className="p-6 w-full">
         <Text variant="h1" className="font-bold">
           Available Hackathons
         </Text>
         <div className="mt-4 text-red-500">
-          <Text>Error loading hackathons: {error.message}</Text>
-          <pre className="mt-2 text-sm">{JSON.stringify(error, null, 2)}</pre>
+          <Text>Could not load hackathons. Please try again later.</Text>
+        </div>
+      </div>
+    )
+  }
+
+  if (hackathons.length === 0) {
+    return (
+      <div className="p-6 w-full">
+        <Text variant="h1" className="font-bold">
+          Available Hackathons
+        </Text>
+        <div className="mt-8 flex flex-col items-center gap-2 text-center">
+          <Text variant="headline">No hackathons yet</Text>
+          <Text className="text-secondary">
+            Hackathons published on BuildProof will appear here.
+          </Text>
         </div>
       </div>
     )
@@ -155,11 +171,17 @@ export function Home() {
           </div>
         )}
 
+        {filteredHackathons.length === 0 && (
+          <Text className="text-secondary">
+            No hackathons match your filters.
+          </Text>
+        )}
+
         <ListGrid>
           {paginatedHackathons.map((hackathon, index) => (
             <a
-              key={index}
-              href={`app/hackathon/${hackathon.id}/details`}
+              key={hackathon.id}
+              href={`/app/hackathon/${hackathon.id}/overview`}
               className="block transition-transform hover:scale-105"
               onClick={(e) => {
                 if (

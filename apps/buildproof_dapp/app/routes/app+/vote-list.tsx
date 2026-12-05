@@ -1,34 +1,28 @@
 import { useState } from 'react'
 
+import { HACKATHON_TRIPLES_ORDER_BY } from '@lib/hooks/useHackathonTriples'
 import {
-  configureClient,
-  useGetTriplesWithPositionsQuery,
-} from '@0xintuition/graphql_bp'
-
+  GET_TRIPLES_WITH_POSITIONS,
+  positionsAddress,
+  useCurveId,
+  useIntuitionQuery,
+  type GetTriplesWithPositionsData,
+  type GetTriplesWithPositionsVars,
+} from '@lib/intuition'
 import { json, LoaderFunctionArgs } from '@remix-run/node'
 import { useLoaderData } from '@remix-run/react'
-import { requireUser } from '@server/auth'
+import { getUser } from '@server/auth'
 
 import { StakeDistribution } from '../../components/vote/StakeDistribution'
 import { SearchBar } from '@components/vote/SearchBar'
 
-configureClient({
-  apiUrl: 'https://dev.base-sepolia.intuition-api.com/v1/graphql',
-})
+/** Safety cap: V2 has far too many triples to list unfiltered. */
+const MAX_TRIPLES = 100
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  try {
-    // Ensure user is authenticated
-    const user = await requireUser(request)
-    console.log('User authenticated:', user.wallet?.address)
-
-    return json({
-      userAddress: user.wallet?.address,
-    })
-  } catch (error) {
-    console.error('Error in vote loader:', error)
-    throw error
-  }
+  // Public: the wallet (if connected) only adds the visitor's own positions.
+  const user = await getUser(request)
+  return json({ userAddress: user?.wallet?.address ?? undefined })
 }
 
 const VotePage = () => {
@@ -44,42 +38,29 @@ const VotePage = () => {
     object: null,
   })
 
+  const curveId = useCurveId()
+
   // Fetch triples data using GraphQL
   const {
     data: triplesData,
     isLoading,
     error,
-  } = useGetTriplesWithPositionsQuery(
+  } = useIntuitionQuery<
+    GetTriplesWithPositionsData,
+    GetTriplesWithPositionsVars
+  >(
+    ['vote-list-triples', searchConditions],
+    GET_TRIPLES_WITH_POSITIONS,
     {
-      where: {
-        _and: searchConditions,
-      },
-      address: userAddress?.toLowerCase(),
-      orderBy: [
-        {
-          vault: {
-            positions_aggregate: {
-              count: 'desc_nulls_last',
-            },
-          },
-        },
-        {
-          counter_vault: {
-            positions_aggregate: {
-              count: 'desc_nulls_last',
-            },
-          },
-        },
-        {
-          vault: {
-            total_shares: 'desc_nulls_last',
-          },
-        },
-      ],
-    },
-    {
-      queryKey: ['get-triples-with-positions', userAddress, searchConditions],
-      enabled: !!userAddress,
+      where: { _and: searchConditions },
+      address: positionsAddress(userAddress),
+      curveId,
+      limit: MAX_TRIPLES,
+      // Ordering by position counts / market cap over ALL V2 triples takes
+      // 15-60s (indexer timeouts): without a filter, show the newest instead.
+      orderBy: searchConditions.length
+        ? HACKATHON_TRIPLES_ORDER_BY
+        : [{ created_at: 'desc' }],
     },
   )
 
@@ -133,12 +114,21 @@ const VotePage = () => {
   }
 
   return (
-    <div className="flex flex-col gap-4 mt-2">
-      <SearchBar onSearch={handleSearch} initialValues={currentSearch} />
-      <StakeDistribution
-        triplesData={triplesData}
-        userAddress={userAddress}
-      />
+    <div className="mx-auto mt-2 flex w-full max-w-4xl flex-col gap-4">
+      {/* same inset as the vote cards below (VotingPageView pads sm:p-4) */}
+      <div className="sm:px-4">
+        <SearchBar onSearch={handleSearch} initialValues={currentSearch} />
+      </div>
+      {triplesData?.triples.length ? (
+        <StakeDistribution
+          // remount when the result set changes so sliders re-initialise
+          key={JSON.stringify(searchConditions)}
+          triplesData={triplesData}
+          userAddress={userAddress}
+        />
+      ) : (
+        <div className="p-4 text-gray-400">No claims found.</div>
+      )}
     </div>
   )
 }

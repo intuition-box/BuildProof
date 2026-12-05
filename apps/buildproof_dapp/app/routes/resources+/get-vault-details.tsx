@@ -1,7 +1,7 @@
 import logger from '@lib/utils/logger'
 import { json, LoaderFunctionArgs } from '@remix-run/node'
 import { requireUserWallet } from '@server/auth'
-import { getVaultDetails } from '@server/multivault'
+import { getVaultDetails, isTermId } from '@server/multivault'
 
 export async function loader({ request }: LoaderFunctionArgs) {
   logger('request', request)
@@ -14,6 +14,14 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   if (!contract || !vaultId) {
     return json({ error: 'Missing contract or vaultId' }, { status: 400 })
+  }
+
+  // Intuition V2: vault ids are bytes32 term ids.
+  if (!isTermId(vaultId)) {
+    return json(
+      { error: 'Invalid vaultId: expected a bytes32 term id' },
+      { status: 400 },
+    )
   }
 
   try {

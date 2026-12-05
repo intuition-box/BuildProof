@@ -1,190 +1,102 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { ClaimPosition } from '@0xintuition/buildproof_ui'
-import type { GetTriplesWithPositionsQuery } from '@0xintuition/graphql'
+import { ClaimPosition, toast } from '@0xintuition/buildproof_ui'
 
-import { useFetcher } from '@remix-run/react'
+import { CURRENCY_SYMBOL } from '@consts/general'
+import { useAuth } from '@lib/hooks/useAuth'
+import {
+  sharesOf,
+  useMultivault,
+  useProtocolConfig,
+  vaultOf,
+  type GetTriplesWithPositionsData,
+  type TripleWithPositions,
+} from '@lib/intuition'
+import { useQueryClient } from '@tanstack/react-query'
 import { Subject } from 'rxjs'
-import { debounceTime, distinctUntilChanged } from 'rxjs/operators'
-import { formatUnits, parseEther } from 'viem'
+import { distinctUntilChanged } from 'rxjs/operators'
+import { formatUnits, parseEther, type Hex } from 'viem'
 
-import { useBatchDepositTriple } from '../../lib/hooks/useBatchDepositTriple'
-import { useVerifyAttestor } from '../../lib/hooks/useVerifyAttestor'
-import { calculateStakes } from '../../lib/utils/calculateStakes'
 import { calculateStakeValue } from './CalcuateStakeValue'
 import {
   handleSliderChange as handleSliderChangeWithValidation,
   resetAllSliders as resetAllSlidersWithValidation,
   resetSingleSlider as resetSingleSliderWithValidation,
 } from './handleSliderChange'
+import {
+  PendingOperationsPanel,
+  type OpLine,
+  type OpRun,
+  type OpStep,
+} from './PendingOperationsPanel'
 import { sortItems } from './sortItems'
-import type { SupportedCurrency, VoteItem } from './types'
+import type { VoteItem } from './types'
 import { VotingPageView } from './VotingPageView'
 
 interface VotingPageProps {
-  triplesData: GetTriplesWithPositionsQuery | undefined
+  triplesData: GetTriplesWithPositionsData | undefined
   userAddress: string | undefined
 }
 
-interface EthPriceResponse {
-  price: string
+/** User's position on a triple, valued in assets (wei) via the share price. */
+const userPositionOf = (triple: TripleWithPositions) => {
+  const forShares = sharesOf(triple.positions)
+  const againstShares = sharesOf(triple.counter_positions)
+  const forPrice = vaultOf(triple.term)?.current_share_price ?? '0'
+  const againstPrice = vaultOf(triple.counter_term)?.current_share_price ?? '0'
+  const forWei = BigInt(calculateStakeValue(forShares.toString(), forPrice))
+  const againstWei = BigInt(
+    calculateStakeValue(againstShares.toString(), againstPrice),
+  )
+  return { forShares, againstShares, forWei, againstWei }
 }
 
-interface VaultWithSharePrice {
-  total_shares: string
-  position_count: number
-  current_share_price: string
-  positions: Array<{
-    shares: string
-    account?: {
-      id: string
-      label: string
-      image?: string
-    } | null
-  }>
-}
+const weiToNumber = (wei: bigint) => Number(formatUnits(wei, 18))
 
-interface TripleWithVaults {
-  id: string
-  vault_id: string
-  counter_vault_id: string
-  subject: {
-    id: string
-    label: string
-    image?: string
-  }
-  predicate: {
-    id: string
-    label: string
-    image?: string
-  }
-  object: {
-    id: string
-    label: string
-    image?: string
-  }
-  vault: VaultWithSharePrice
-  counter_vault: VaultWithSharePrice
-}
+/** Sum of the user's existing positions (both sides) across all triples, in TRUST. */
+const totalUserStake = (triples: TripleWithPositions[]) =>
+  triples.reduce((total, triple) => {
+    const { forWei, againstWei } = userPositionOf(triple)
+    return total + weiToNumber(forWei) + weiToNumber(againstWei)
+  }, 0)
 
 export const StakeDistribution = ({
   triplesData,
   userAddress,
-  // onSearch,
-  // currentSearch,
 }: VotingPageProps) => {
   const [selectedTab, setSelectedTab] = useState('voting')
   const [currentPage, setCurrentPage] = useState(1)
   const [rowsPerPage, setRowsPerPage] = useState(10)
-  const [currency, setCurrency] = useState<SupportedCurrency>('ETH')
+  const currency = CURRENCY_SYMBOL
 
-  // Calculate total existing positions and initialize states
+  const queryClient = useQueryClient()
+  const { depositBatch, redeemBatch, isPending } = useMultivault()
+  const { authenticated, login } = useAuth()
+  const { data: protocolConfig } = useProtocolConfig()
+
+  // Total amount (in TRUST) the user wants to have staked on this hackathon.
+  // Starts at the value of their existing positions.
   const [ethAmount, setEthAmount] = useState(() => {
-    if (!triplesData?.triples) return '0.001'
-
-    // Calculer le total des positions existantes en ETH
-    const totalPositions = triplesData.triples.reduce((total, triple) => {
-      const typedTriple = triple as unknown as TripleWithVaults
-      const userVaultPosition = typedTriple.vault?.positions?.length
-        ? typedTriple.vault.positions[0]
-        : undefined
-      const userCounterVaultPosition = typedTriple.counter_vault?.positions
-        ?.length
-        ? typedTriple.counter_vault.positions[0]
-        : undefined
-
-      // Calculer la valeur en ETH pour la position FOR
-      const vaultValue =
-        userVaultPosition && typedTriple.vault?.current_share_price
-          ? Number(
-              formatUnits(
-                BigInt(
-                  calculateStakeValue(
-                    userVaultPosition.shares,
-                    typedTriple.vault.current_share_price,
-                  ),
-                ),
-                18,
-              ),
-            )
-          : 0
-
-      // Calculer la valeur en ETH pour la position AGAINST
-      const counterVaultValue =
-        userCounterVaultPosition &&
-        typedTriple.counter_vault?.current_share_price
-          ? Number(
-              formatUnits(
-                BigInt(
-                  calculateStakeValue(
-                    userCounterVaultPosition.shares,
-                    typedTriple.counter_vault.current_share_price,
-                  ),
-                ),
-                18,
-              ),
-            )
-          : 0
-
-      return total + vaultValue + counterVaultValue
-    }, 0)
-
-    return totalPositions > 0 ? totalPositions.toString() : '0.001'
+    const total = totalUserStake(triplesData?.triples ?? [])
+    // 6 decimals: readable in the input; rounding noise is below the
+    // minimum-deposit threshold, so it never creates phantom changes
+    return total > 0 ? Number(total.toFixed(6)).toString() : '0.01'
   })
 
-  // Calculate initial slider values
+  // Initial slider values = share of each existing position in the total
   const initialSliderValues = (() => {
     if (!triplesData?.triples) return {}
-
     const totalEth = Number(ethAmount)
     if (totalEth === 0) return {}
 
     return triplesData.triples.reduce(
       (values, triple) => {
-        const typedTriple = triple as unknown as TripleWithVaults
-        const userVaultPosition = typedTriple.vault?.positions?.[0]
-        const userCounterVaultPosition =
-          typedTriple.counter_vault?.positions?.[0]
-
-        // Calculer la valeur en ETH pour la position FOR
-        const vaultValue =
-          userVaultPosition && typedTriple.vault?.current_share_price
-            ? Number(
-                formatUnits(
-                  BigInt(
-                    calculateStakeValue(
-                      userVaultPosition.shares,
-                      typedTriple.vault.current_share_price,
-                    ),
-                  ),
-                  18,
-                ),
-              )
-            : 0
-
-        // Calculer la valeur en ETH pour la position AGAINST
-        const counterVaultValue =
-          userCounterVaultPosition &&
-          typedTriple.counter_vault?.current_share_price
-            ? Number(
-                formatUnits(
-                  BigInt(
-                    calculateStakeValue(
-                      userCounterVaultPosition.shares,
-                      typedTriple.counter_vault.current_share_price,
-                    ),
-                  ),
-                  18,
-                ),
-              )
-            : 0
-
-        if (vaultValue > 0) {
-          values[typedTriple.id] = (vaultValue / totalEth) * 100
-        } else if (counterVaultValue > 0) {
-          values[typedTriple.id] = -(counterVaultValue / totalEth) * 100
+        const { forWei, againstWei } = userPositionOf(triple)
+        if (forWei > 0n) {
+          values[triple.term_id] = (weiToNumber(forWei) / totalEth) * 100
+        } else if (againstWei > 0n) {
+          values[triple.term_id] = -(weiToNumber(againstWei) / totalEth) * 100
         }
-
         return values
       },
       {} as { [key: string]: number },
@@ -195,120 +107,65 @@ export const StakeDistribution = ({
   const [debouncedSliderValues, setDebouncedSliderValues] =
     useState(initialSliderValues)
 
-  const [displayAmount, setDisplayAmount] = useState(ethAmount)
-  const [ethPrice, setEthPrice] = useState('0')
-
-  // État pour les valeurs des sliders
   const [sortedItemIds, setSortedItemIds] = useState<string[]>([])
 
-  // Create a subject for slider changes
   const sliderSubject = useRef(new Subject<{ id: string; value: number }>())
-
-  // Fetch ETH price
-  const ethPriceFetcher = useFetcher<EthPriceResponse>()
-
-  useEffect(() => {
-    // Initial fetch only
-    ethPriceFetcher.load('/resources/eth-price')
-  }, [])
-
-  useEffect(() => {
-    if (ethPriceFetcher.data?.price) {
-      setEthPrice(ethPriceFetcher.data.price)
-    }
-  }, [ethPriceFetcher.data])
-  const convertValue = (
-    value: string,
-    fromCurrency: SupportedCurrency,
-    toCurrency: SupportedCurrency,
-  ): string => {
-    if (!value) return '0'
-    if (fromCurrency === toCurrency) return value
-    const numValue = Number(value)
-
-    if (fromCurrency === 'ETH' && toCurrency === '$') {
-      const result = numValue * Number(ethPrice)
-      return isNaN(result) ? '0' : result.toString()
-    } else {
-      const result = numValue / Number(ethPrice)
-      return isNaN(result) ? '0' : result.toString()
-    }
-  }
 
   // Transform the GraphQL data into our VoteItem format
   const data: VoteItem[] = useMemo(() => {
     if (!triplesData?.triples) return []
 
-    let filteredTriples = triplesData.triples
+    return triplesData.triples.map((triple) => {
+      const forVault = vaultOf(triple.term)
+      const againstVault = vaultOf(triple.counter_term)
+      const { forShares, againstShares, forWei, againstWei } =
+        userPositionOf(triple)
 
-    return filteredTriples.map((triple: any) => {
-      const typedTriple = triple as unknown as TripleWithVaults
-      const userVaultPosition = typedTriple.vault?.positions?.[0]
-      const userCounterVaultPosition = typedTriple.counter_vault?.positions?.[0]
+      const tvlFor = BigInt(forVault?.total_assets ?? '0')
+      const tvlAgainst = BigInt(againstVault?.total_assets ?? '0')
 
-      const totalShares = (
-        Number(typedTriple.vault?.total_shares ?? 0) +
-        Number(typedTriple.counter_vault?.total_shares ?? 0)
-      ).toString()
-      const vaultShares = typedTriple.vault?.total_shares ?? '0'
-      const counterVaultShares = typedTriple.counter_vault?.total_shares ?? '0'
-
-      // Récupérer les positions de l'utilisateur sans valeur par défaut
-      const userVaultShares = userVaultPosition?.shares
-      const userCounterVaultShares = userCounterVaultPosition?.shares
-
-      // Déterminer la direction et le montant de la position seulement si on a des shares
       let positionDirection
-      let userPosition
-      let sliderInitialValue = 0
-
-      if (userCounterVaultShares && BigInt(userCounterVaultShares) > 0n) {
+      let userPosition: string | undefined
+      let userShares: string | undefined
+      if (againstShares > 0n) {
         positionDirection = ClaimPosition.claimAgainst
-        userPosition = userCounterVaultShares
-        if (Number(ethAmount) > 0) {
-          const counterVaultAmount = Number(
-            formatUnits(BigInt(userCounterVaultShares), 18),
-          )
-          sliderInitialValue = -((counterVaultAmount / Number(ethAmount)) * 100)
-        }
-      } else if (userVaultShares && BigInt(userVaultShares) > 0n) {
+        userShares = againstShares.toString()
+        userPosition = againstWei.toString()
+      } else if (forShares > 0n) {
         positionDirection = ClaimPosition.claimFor
-        userPosition = userVaultShares
-        if (Number(ethAmount) > 0) {
-          const vaultAmount = Number(formatUnits(BigInt(userVaultShares), 18))
-          sliderInitialValue = (vaultAmount / Number(ethAmount)) * 100
-        }
+        userShares = forShares.toString()
+        userPosition = forWei.toString()
       }
 
       return {
-        id: typedTriple.id,
-        numPositionsFor: typedTriple.vault?.position_count ?? 0,
-        numPositionsAgainst: typedTriple.counter_vault?.position_count ?? 0,
-        totalTVL: totalShares,
-        tvlFor: vaultShares,
-        tvlAgainst: counterVaultShares,
-        currency: currency,
-        subject: typedTriple.subject?.label ?? '',
-        predicate: typedTriple.predicate?.label ?? '',
-        object: typedTriple.object?.label ?? '',
+        id: triple.term_id as Hex,
+        counterTermId: triple.counter_term_id as Hex,
+        numPositionsFor: forVault?.position_count ?? 0,
+        numPositionsAgainst: againstVault?.position_count ?? 0,
+        totalTVL: (tvlFor + tvlAgainst).toString(),
+        tvlFor: tvlFor.toString(),
+        tvlAgainst: tvlAgainst.toString(),
+        currency,
+        subject: triple.subject?.label ?? '',
+        predicate: triple.predicate?.label ?? '',
+        object: triple.object?.label ?? '',
         votesCount:
-          (typedTriple.vault?.position_count ?? 0) +
-          (typedTriple.counter_vault?.position_count ?? 0),
-        totalEth: Number(totalShares),
+          (forVault?.position_count ?? 0) +
+          (againstVault?.position_count ?? 0),
+        userShares,
         userPosition,
         positionDirection,
-        vault: {
-          current_share_price: typedTriple.vault?.current_share_price ?? '0',
-        },
-        counter_vault: {
-          current_share_price:
-            typedTriple.counter_vault?.current_share_price ?? '0',
-        },
+        forSharePrice: forVault?.current_share_price ?? '0',
+        againstSharePrice: againstVault?.current_share_price ?? '0',
       }
     })
-  }, [triplesData, currency, ethPrice, ethAmount])
+  }, [triplesData, currency])
 
-  // Set up the subscription when the component mounts
+  const itemsById = useMemo(
+    () => new Map(data.map((item) => [item.id as string, item])),
+    [data],
+  )
+
   useEffect(() => {
     const subscription = sliderSubject.current
       .pipe(
@@ -326,30 +183,24 @@ export const StakeDistribution = ({
     return () => subscription.unsubscribe()
   }, [])
 
-  // Effect to sort items when debounced values change
   useEffect(() => {
-    const sortedItems = sortItems(data, debouncedSliderValues)
-    const sortedIds = sortedItems.map((item) => item.id)
-    setSortedItemIds(sortedIds)
+    const sorted = sortItems(data, debouncedSliderValues)
+    setSortedItemIds(sorted.map((item) => item.id))
   }, [debouncedSliderValues, data])
 
-  // Use sorted IDs to maintain order
   const sortedItems = useMemo(() => {
     return sortedItemIds
-      .map((id) => data.find((item) => item.id === id))
+      .map((id) => itemsById.get(id))
       .filter(Boolean) as VoteItem[]
-  }, [data, sortedItemIds])
+  }, [itemsById, sortedItemIds])
 
-  // Appliquer la pagination sur les données triées
   const paginatedItems = useMemo(() => {
     const startIndex = (currentPage - 1) * rowsPerPage
-    const endIndex = startIndex + rowsPerPage
-    return sortedItems.slice(startIndex, endIndex)
+    return sortedItems.slice(startIndex, startIndex + rowsPerPage)
   }, [sortedItems, currentPage, rowsPerPage])
 
-  // Calculer le nombre total de pages basé sur les items triés
   const totalPages = useMemo(
-    () => Math.ceil(sortedItems.length / rowsPerPage),
+    () => Math.max(1, Math.ceil(sortedItems.length / rowsPerPage)),
     [sortedItems.length, rowsPerPage],
   )
 
@@ -359,82 +210,27 @@ export const StakeDistribution = ({
     { value: 'results', label: 'Results' },
   ]
 
-  const { batchDepositTriple, isPending } = useBatchDepositTriple()
-  const { verifyAndApproveAttestor, isCheckingApproval, approvalError } =
-    useVerifyAttestor()
-
-  // Update display amount when currency changes
-  useEffect(() => {
-    setDisplayAmount(convertValue(ethAmount, 'ETH', currency))
-  }, [currency, ethAmount])
-
-  // Calculate minimum amount from user positions
-  const minimumAmount = useMemo(() => {
-    if (!triplesData?.triples) return 0
-
-    return triplesData.triples.reduce((total, triple) => {
-      const typedTriple = triple as unknown as TripleWithVaults
-      const userVaultPosition = typedTriple.vault?.positions?.[0]
-      const userCounterVaultPosition = typedTriple.counter_vault?.positions?.[0]
-      const vaultAmount = userVaultPosition
-        ? Number(formatUnits(BigInt(userVaultPosition.shares), 18))
-        : 0
-      const counterVaultAmount = userCounterVaultPosition
-        ? Number(formatUnits(BigInt(userCounterVaultPosition.shares), 18))
-        : 0
-      return total + vaultAmount + counterVaultAmount
-    }, 0)
-  }, [triplesData])
-
-  // Handle input amount change
   const handleAmountChange = (value: string) => {
-    const newAmount =
-      currency === 'ETH' ? value : convertValue(value, '$', 'ETH')
-    const newAmountNum = Number(newAmount)
-
-    // Don't allow amount below minimum
-    if (newAmountNum < minimumAmount) {
-      const minAmountStr = minimumAmount.toString()
-      if (currency === 'ETH') {
-        setEthAmount(minAmountStr)
-        setDisplayAmount(minAmountStr)
-      } else {
-        setDisplayAmount(convertValue(minAmountStr, 'ETH', '$'))
-        setEthAmount(minAmountStr)
-      }
-      return
-    }
+    const newAmountNum = Number(value)
 
     const oldAmount = ethAmount
+    setEthAmount(value)
 
-    // Update the amounts
-    if (currency === 'ETH') {
-      setEthAmount(value)
-      setDisplayAmount(value)
-    } else {
-      setDisplayAmount(value)
-      setEthAmount(newAmount)
-    }
-
-    // If we have existing positions, adjust their percentages proportionally
-    if (Object.keys(sliderValues).length > 0) {
+    // Keep existing allocations' absolute amounts: rescale their percentages
+    if (Object.keys(sliderValues).length > 0 && newAmountNum > 0) {
       const ratio = Number(oldAmount) / newAmountNum
       const newSliderValues = Object.entries(sliderValues).reduce(
-        (acc, [id, value]) => {
-          // Adjust each percentage proportionally
-          const newValue = Math.round(value * ratio * 100) / 100
-          acc[id] = newValue
+        (acc, [id, v]) => {
+          acc[id] = Math.round(v * ratio * 100) / 100
           return acc
         },
         {} as { [key: string]: number },
       )
-
       setSliderValues(newSliderValues)
       setDebouncedSliderValues(newSliderValues)
     }
   }
 
-  // Calculate total based on immediate values for UI feedback
   const totalAbsoluteValue = useMemo(() => {
     const total = Object.values(sliderValues).reduce(
       (sum, value) => sum + Math.abs(value),
@@ -443,178 +239,264 @@ export const StakeDistribution = ({
     return Math.round(total * 100) / 100
   }, [sliderValues])
 
-  // Check if total is exactly 100
-  const canSubmit = totalAbsoluteValue === 100
+  /**
+   * Pending changes: compare each slider's target with the user's current
+   * position on that claim.
+   *  - slider at 0 / removed (✕) with a position → withdraw it all
+   *  - same side, lower                            → partial withdrawal
+   *  - same side, higher                           → deposit the difference
+   *  - other side (flip)                           → withdraw all, then deposit
+   *    the target on the new side (V2 forbids holding both sides at once)
+   * Differences smaller than the protocol minimum deposit (or 1% of the
+   * position) are treated as rounding noise and ignored.
+   */
+  const plan = useMemo(() => {
+    const totalWei = (() => {
+      try {
+        return parseEther(ethAmount || '0')
+      } catch {
+        return 0n
+      }
+    })()
+    const minDeposit = protocolConfig?.minDeposit ?? 0n
+    type Line = Omit<OpLine, 'label'>
+    const redeems: Array<{ termId: Hex; shares: bigint | 'max'; label: string; line: Line }> = []
+    const deposits: Array<{ termId: Hex; assets: bigint; label: string; line: Line }> = []
+    const skipped: string[] = []
+    const notes: Record<string, { text: string; kind: 'withdraw' | 'flip' | 'add' }> = {}
+    const fmt = (wei: bigint) =>
+      `${Number(formatUnits(wei, 18)).toFixed(4).replace(/\.?0+$/, '')} ${currency}`
+    let withdrawals = 0
+    let flips = 0
 
-  const toggleCurrency = () => {
-    setCurrency((prev) => {
-      const newCurrency = prev === 'ETH' ? '$' : 'ETH'
-      setDisplayAmount(convertValue(ethAmount, 'ETH', newCurrency))
-      return newCurrency
-    })
+    for (const item of data) {
+      const label = item.subject
+      const slider = sliderValues[item.id] || 0
+      const bps = BigInt(Math.floor(Math.abs(slider) * 100)) // 1% = 100 bps
+      const target = (totalWei * bps) / 10_000n
+      const targetSide = slider > 0 ? 'for' : slider < 0 ? 'against' : null
+      const current = BigInt(item.userPosition ?? '0')
+      const shares = BigInt(item.userShares ?? '0')
+      const currentSide =
+        shares === 0n
+          ? null
+          : item.positionDirection === ClaimPosition.claimAgainst
+            ? 'against'
+            : 'for'
+      const currentTerm = currentSide === 'against' ? item.counterTermId : item.id
+      const targetTerm = targetSide === 'against' ? item.counterTermId : item.id
+      const noise = current / 100n > minDeposit ? current / 100n : minDeposit
+
+      if (currentSide && (targetSide === null || target === 0n)) {
+        redeems.push({
+          termId: currentTerm,
+          shares: 'max',
+          label,
+          line: { kind: 'withdraw', text: `withdraw all ${currentSide.toUpperCase()} (${fmt(current)})` },
+        })
+        withdrawals++
+        notes[item.id] = {
+          kind: 'withdraw',
+          text: `Pending withdrawal: your whole ${currentSide.toUpperCase()} position (${fmt(current)})`,
+        }
+        continue
+      }
+      if (!targetSide) continue
+
+      if (currentSide && currentSide !== targetSide) {
+        redeems.push({
+          termId: currentTerm,
+          shares: 'max',
+          label,
+          line: { kind: 'flip', text: `withdraw all ${currentSide.toUpperCase()} (${fmt(current)}) — flip` },
+        })
+        flips++
+        notes[item.id] = {
+          kind: 'flip',
+          text: `Pending flip: withdraw ${fmt(current)} ${currentSide.toUpperCase()}, then stake ${fmt(target)} ${targetSide.toUpperCase()}`,
+        }
+        if (target >= minDeposit)
+          deposits.push({
+            termId: targetTerm,
+            assets: target,
+            label,
+            line: { kind: 'flip', text: `stake ${fmt(target)} ${targetSide.toUpperCase()} — flip` },
+          })
+        else skipped.push(`${label} (below the ${formatUnits(minDeposit, 18)} ${currency} minimum)`)
+        continue
+      }
+
+      const diff = target - current
+      if (diff > 0n) {
+        if (diff >= minDeposit) {
+          deposits.push({
+            termId: targetTerm,
+            assets: diff,
+            label,
+            line: { kind: 'add', text: `${currentSide ? 'add' : 'stake'} ${fmt(diff)} ${targetSide.toUpperCase()}` },
+          })
+          notes[item.id] = {
+            kind: 'add',
+            text: `${currentSide ? 'Adding' : 'Staking'} ${fmt(diff)} ${targetSide.toUpperCase()}${currentSide ? ` (total ${fmt(target)})` : ''}`,
+          }
+        }
+        else if (!currentSide)
+          skipped.push(`${label} (below the ${formatUnits(minDeposit, 18)} ${currency} minimum)`)
+      } else if (-diff > noise && current > 0n) {
+        // partial withdrawal, in shares proportional to the assets to remove
+        redeems.push({
+          termId: currentTerm,
+          shares: (shares * -diff) / current,
+          label,
+          line: { kind: 'withdraw', text: `withdraw ${fmt(-diff)} of ${fmt(current)} ${targetSide.toUpperCase()}` },
+        })
+        withdrawals++
+        notes[item.id] = {
+          kind: 'withdraw',
+          text: `Pending withdrawal: ${fmt(-diff)} of your ${fmt(current)} ${targetSide.toUpperCase()} position`,
+        }
+      }
+    }
+    return { redeems, deposits, skipped, withdrawals, flips, notes }
+  }, [data, sliderValues, ethAmount, protocolConfig, currency])
+
+  const hasChanges = plan.redeems.length > 0 || plan.deposits.length > 0
+  const [run, setRun] = useState<OpRun | null>(null)
+  const closeRun = useCallback(() => setRun(null), [])
+  const running = run?.status === 'running'
+  // After a successful update the indexer needs a few seconds to show the new
+  // positions; until then the plan would show the same changes as still pending.
+  const [syncing, setSyncing] = useState(false)
+  const hasChangesRef = useRef(hasChanges)
+  hasChangesRef.current = hasChanges
+  // Not connected: the button opens the wallet modal instead of submitting.
+  const needsWallet = !authenticated || !userAddress
+  const canSubmit = needsWallet
+    ? true
+    : hasChanges && totalAbsoluteValue <= 100 && !isPending && !running && !syncing
+  const hasPositions = data.some((item) => !!item.userShares)
+
+  const submitLabel = (() => {
+    if (needsWallet) return 'Connect wallet to vote'
+    if (syncing) return 'Syncing your new positions…'
+    if (totalAbsoluteValue > 100) return `${totalAbsoluteValue}% allocated (max 100%)`
+    if (!hasChanges) return 'No changes to submit'
+    const parts: string[] = []
+    const newVotes = plan.deposits.length - plan.flips
+    if (newVotes > 0) parts.push(`${newVotes} vote${newVotes > 1 ? 's' : ''}`)
+    if (plan.flips > 0) parts.push(`${plan.flips} flip${plan.flips > 1 ? 's' : ''}`)
+    if (plan.withdrawals > 0)
+      parts.push(`${plan.withdrawals} withdrawal${plan.withdrawals > 1 ? 's' : ''}`)
+    return `${hasPositions ? 'Update vote' : 'Submit vote'} (${parts.join(', ')})`
+  })()
+
+  const guardedSliderChange = (id: string, value: number) => {
+    handleSliderChangeWithValidation(id, value, sliderValues, setSliderValues)
+    return true
   }
 
-  // Handle submit function
   const handleSubmit = async () => {
-    if (!userAddress || !ethAmount || !triplesData?.triples) return
+    if (needsWallet) {
+      login()
+      return
+    }
+    if (!userAddress || !hasChanges || running) return
+    if (plan.skipped.length > 0) {
+      toast.warning(`Skipped: ${plan.skipped.join(', ')}`)
+    }
 
-    try {
-      // Vérifier d'abord l'approbation de l'attestor
-      console.log('Verifying attestor approval...')
-      const isAttestorApproved = await verifyAndApproveAttestor()
-      if (!isAttestorApproved) {
-        console.error('Attestor approval failed:', approvalError)
-        return
-      }
-      console.log('Attestor approved, proceeding with deposit...')
-
-      // Calculer le montant total initial
-      const initialTotal = triplesData.triples.reduce((total, triple) => {
-        const typedTriple = triple as unknown as TripleWithVaults
-        const userVaultPosition = typedTriple.vault?.positions?.[0]
-        const userCounterVaultPosition =
-          typedTriple.counter_vault?.positions?.[0]
-        const vaultAmount = userVaultPosition
-          ? Number(formatUnits(BigInt(userVaultPosition.shares), 18))
-          : 0
-        const counterVaultAmount = userCounterVaultPosition
-          ? Number(formatUnits(BigInt(userCounterVaultPosition.shares), 18))
-          : 0
-        return total + vaultAmount + counterVaultAmount
-      }, 0)
-
-      // Calculer le montant à répartir (différence entre nouvel input et input initial)
-      const amountToDistribute = Number(ethAmount) - initialTotal
-
-      // Calculer le pourcentage total initial
-      const totalInitialPercentage = triplesData.triples.reduce(
-        (total, triple) => {
-          const typedTriple = triple as unknown as TripleWithVaults
-          const userVaultPosition = typedTriple.vault?.positions?.[0]
-          const userCounterVaultPosition =
-            typedTriple.counter_vault?.positions?.[0]
-          const vaultAmount = userVaultPosition
-            ? Number(formatUnits(BigInt(userVaultPosition.shares), 18))
-            : 0
-          const counterVaultAmount = userCounterVaultPosition
-            ? Number(formatUnits(BigInt(userCounterVaultPosition.shares), 18))
-            : 0
-          const totalAmount = vaultAmount + counterVaultAmount
-          return (
-            total +
-            (totalAmount > 0 ? (totalAmount / Number(ethAmount)) * 100 : 0)
-          )
+    // Snapshot the plan: positions refetch while this runs.
+    const snapshot = plan
+    const steps: OpStep[] = []
+    if (snapshot.redeems.length > 0) {
+      steps.push({
+        key: 'withdraw',
+        title: `Withdraw from ${snapshot.redeems.length} claim${snapshot.redeems.length > 1 ? 's' : ''}`,
+        lines: snapshot.redeems.map((r) => ({ label: r.label, ...r.line })),
+        status: 'queued',
+      })
+    }
+    if (snapshot.deposits.length > 0) {
+      steps.push({
+        key: 'deposit',
+        title: `Stake on ${snapshot.deposits.length} claim${snapshot.deposits.length > 1 ? 's' : ''}`,
+        lines: snapshot.deposits.map((d) => ({ label: d.label, ...d.line })),
+        status: 'queued',
+      })
+    }
+    setRun({ steps, status: 'running' })
+    const patch = (key: OpStep['key'], update: Partial<OpStep>) =>
+      setRun((prev) =>
+        prev && {
+          ...prev,
+          steps: prev.steps.map((st) => (st.key === key ? { ...st, ...update } : st)),
         },
-        0,
       )
 
-      // Calculer le pourcentage restant disponible
-      const remainingPercentage = 100 - totalInitialPercentage
-
-      // Transform triples to include percentage from sliderValues and calculate exact amounts
-      const triplesWithPercentages = triplesData.triples
-        .map((triple) => {
-          const typedTriple = triple as unknown as TripleWithVaults
-          const userVaultPosition = typedTriple.vault?.positions?.[0]
-          const userCounterVaultPosition =
-            typedTriple.counter_vault?.positions?.[0]
-
-          const sliderValue = sliderValues[typedTriple.id] || 0
-          const truncatedPercentage = Math.floor(Math.abs(sliderValue))
-
-          // Calculer le pourcentage initial de ce claim
-          const vaultAmount = userVaultPosition
-            ? Number(formatUnits(BigInt(userVaultPosition.shares), 18))
-            : 0
-          const counterVaultAmount = userCounterVaultPosition
-            ? Number(formatUnits(BigInt(userCounterVaultPosition.shares), 18))
-            : 0
-          const totalAmount = vaultAmount + counterVaultAmount
-          const initialPercentage =
-            totalAmount > 0 ? (totalAmount / Number(ethAmount)) * 100 : 0
-
-          // Si le pourcentage a changé, calculer le montant à ajouter
-          if (truncatedPercentage > initialPercentage) {
-            // Calculer quelle part du pourcentage restant ce claim prend
-            const percentageOfRemaining =
-              (truncatedPercentage - initialPercentage) / remainingPercentage
-            // Calculer le montant à ajouter basé sur cette part
-            const amountToAdd = amountToDistribute * percentageOfRemaining
-
-            return {
-              id: typedTriple.id,
-              vault_id: typedTriple.vault_id,
-              counter_vault_id: typedTriple.counter_vault_id,
-              percentage:
-                sliderValue > 0 ? truncatedPercentage : -truncatedPercentage,
-              amountToAdd: parseEther(amountToAdd.toFixed(18)),
-            } as const
-          }
-          return null
-        })
-        .filter(
-          (triple): triple is NonNullable<typeof triple> => triple !== null,
+    let current: OpStep['key'] | null = null
+    try {
+      // 1) withdrawals first: frees funds and clears the old side of a flip
+      if (snapshot.redeems.length > 0) {
+        current = 'withdraw'
+        patch('withdraw', { status: 'signing' })
+        const { hash } = await redeemBatch(
+          snapshot.redeems.map(({ termId, shares }) => ({ termId, shares })),
+          undefined,
+          { onSubmitted: (h) => patch('withdraw', { status: 'confirming', hash: h }) },
         )
-
-      // Pas besoin de calculateStakes puisqu'on a déjà les montants exacts
-      const stakes = {
-        ids: triplesWithPercentages.map((t) =>
-          BigInt(t.percentage > 0 ? t.vault_id : t.counter_vault_id),
-        ),
-        values: triplesWithPercentages.map((t) => t.amountToAdd),
+        patch('withdraw', { status: 'done', hash })
       }
-
-      // Calculate the total value to send (sum of stakes)
-      const totalValueToSend = stakes.values.reduce(
-        (sum, value) => sum + value,
-        0n,
-      )
-
-      // Use hardcoded attestor address
-      const attestorAddress = '0x64Abd54a86DfeB710eF2943d6304FC7B29f18e36'
-
-      // Submit all stakes in one transaction
-      if (stakes.ids.length > 0) {
-        await batchDepositTriple(
-          {
-            receiver: userAddress as `0x${string}`,
-            ids: stakes.ids,
-            values: stakes.values,
-            attestorAddress: attestorAddress as `0x${string}`,
-          },
-          { value: totalValueToSend },
+      // 2) then the new / increased votes
+      if (snapshot.deposits.length > 0) {
+        current = 'deposit'
+        patch('deposit', { status: 'signing' })
+        const { hash } = await depositBatch(
+          snapshot.deposits.map(({ termId, assets }) => ({ termId, assets })),
+          undefined,
+          { onSubmitted: (h) => patch('deposit', { status: 'confirming', hash: h }) },
         )
+        patch('deposit', { status: 'done', hash })
       }
-
-      // Handle success (e.g., show notification, reset form, etc.)
+      setRun((prev) => prev && { ...prev, status: 'done' })
+      // Re-read positions until the indexer reflects them (max ~20s).
+      setSyncing(true)
+      try {
+        for (let i = 0; i < 10; i++) {
+          await queryClient.invalidateQueries({ queryKey: ['intuition'] })
+          await new Promise((r) => setTimeout(r, 300)) // let the memo recompute
+          if (!hasChangesRef.current) break
+          await new Promise((r) => setTimeout(r, 2000))
+        }
+      } finally {
+        setSyncing(false)
+      }
     } catch (error) {
       console.error('Error in handleSubmit:', error)
+      const e = error as { shortMessage?: string; details?: string; message?: string }
+      const msg = e?.shortMessage ?? e?.message ?? 'Vote failed'
+      const text = e?.details && !msg.includes(e.details) ? `${msg} (${e.details})` : msg
+      setRun((prev) => {
+        if (!prev) return prev
+        let failedSeen = false
+        return {
+          status: 'failed',
+          steps: prev.steps.map((st) => {
+            if (st.key === current) {
+              failedSeen = true
+              return { ...st, status: 'failed', error: text }
+            }
+            return failedSeen && st.status === 'queued' ? { ...st, status: 'skipped' } : st
+          }),
+        }
+      })
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['intuition'] })
     }
   }
 
   const handleResetSlider = (id: string) => {
     resetSingleSliderWithValidation(id, setSliderValues)
-    // Déclencher le tri comme pour les changements de slider
     sliderSubject.current.next({ id, value: 0 })
-  }
-
-  const [searchValues, setSearchValues] = useState<{
-    subject: string | null
-    predicate: string | null
-    object: string | null
-  }>({
-    subject: null,
-    predicate: null,
-    object: null,
-  })
-
-  const handleSearch = (values: {
-    subject: string | null
-    predicate: string | null
-    object: string | null
-  }) => {
-    setSearchValues(values)
-    // onSearch(values)
   }
 
   return (
@@ -622,31 +504,28 @@ export const StakeDistribution = ({
       selectedTab={selectedTab}
       setSelectedTab={setSelectedTab}
       tabs={tabs}
-      ethAmount={displayAmount}
+      ethAmount={ethAmount}
       setEthAmount={handleAmountChange}
       totalAbsoluteValue={totalAbsoluteValue}
       resetAllSliders={() => resetAllSlidersWithValidation(setSliderValues)}
       sortedItems={paginatedItems}
       sliderValues={sliderValues}
       resetSingleSlider={handleResetSlider}
-      handleSliderChange={(id, value) =>
-        handleSliderChangeWithValidation(
-          id,
-          value,
-          sliderValues,
-          setSliderValues,
-        )
-      }
+      handleSliderChange={(id, value) => {
+        guardedSliderChange(id, value)
+      }}
       handleSliderCommit={(id, value) => {
-        handleSliderChangeWithValidation(
-          id,
-          value,
-          sliderValues,
-          setSliderValues,
-        )
-        sliderSubject.current.next({ id, value })
+        if (guardedSliderChange(id, value)) {
+          sliderSubject.current.next({ id, value })
+        }
       }}
       canSubmit={canSubmit}
+      submitLabel={submitLabel}
+      pendingNotes={running ? {} : plan.notes}
+      operationsPanel={
+        run ? <PendingOperationsPanel run={run} onClose={closeRun} /> : null
+      }
+      isSubmitting={running}
       handleSubmit={handleSubmit}
       currentPage={currentPage}
       totalPages={totalPages}
@@ -655,11 +534,8 @@ export const StakeDistribution = ({
       setCurrentPage={setCurrentPage}
       data={data}
       currency={currency}
-      onCurrencyToggle={toggleCurrency}
       setDebouncedSliderValues={setDebouncedSliderValues}
       userAddress={userAddress || ''}
-      triplesData={triplesData as any}
-      ethPrice={ethPrice}
     />
   )
 }

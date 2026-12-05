@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+
 import { Link, useLocation, useParams } from '@remix-run/react'
 
 export const HackathonNavbar = () => {
@@ -8,8 +10,19 @@ export const HackathonNavbar = () => {
     return location.pathname.includes(path)
   }
 
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    navRef.current
+      ?.querySelector('a.font-bold')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [location.pathname])
+
   return (
-    <nav className="flex space-x-4 bg-gray-800 p-4 rounded-lg text-white">
+    <nav
+      ref={navRef}
+      aria-label="Hackathon sections"
+      className="flex gap-5 overflow-x-auto whitespace-nowrap rounded-lg bg-gray-800 px-4 py-3 text-white [scrollbar-width:none] md:p-4 [&::-webkit-scrollbar]:hidden"
+    >
       <Link
         to={`/app/hackathon/${id}/overview`}
         className={`${isActive('/overview') ? 'font-bold text-white' : 'text-gray-300 hover:text-white'}`}

@@ -1,7 +1,16 @@
-import { multivaultAbi } from '@lib/abis/multivault'
-import { publicClient } from '@server/viem'
-import { MULTIVAULT_CONTRACT_ADDRESS } from 'app/consts'
-import { keccak256, toHex, type Abi, type MulticallResponse } from 'viem'
+import { multiVaultContract, publicClient } from '@server/viem'
+import { hexToString, isHex, size, stringToHex, type Hex } from 'viem'
+
+/**
+ * On-chain existence checks against the Intuition V2 MultiVault.
+ * Ids are deterministic bytes32 term ids:
+ *  - atom id   = calculateAtomId(bytes(data))
+ *  - triple id = calculateTripleId(subjectId, predicateId, objectId)
+ * and existence is isTermCreated(id).
+ */
+
+export const isTermId = (id: unknown): id is Hex =>
+  typeof id === 'string' && isHex(id) && size(id) === 32
 
 async function fetchIPFSContent(cid: string): Promise<string> {
   try {
@@ -50,126 +59,98 @@ async function processIPFSContent(
   }
 }
 
-export async function verifyAtom(value: string): Promise<boolean> {
+async function atomIdOf(data: string): Promise<Hex> {
+  return publicClient.readContract({
+    ...multiVaultContract,
+    functionName: 'calculateAtomId',
+    args: [stringToHex(data)],
+  })
+}
+
+async function termExists(id: Hex): Promise<boolean> {
+  return publicClient.readContract({
+    ...multiVaultContract,
+    functionName: 'isTermCreated',
+    args: [id],
+  })
+}
+
+/** Atom data as a string, or the term id itself when it is not an atom (e.g. a nested triple). */
+async function readAtomData(id: Hex): Promise<string> {
+  const isAtom = await publicClient.readContract({
+    ...multiVaultContract,
+    functionName: 'isAtom',
+    args: [id],
+  })
+  if (!isAtom) return id
+  const data = await publicClient.readContract({
+    ...multiVaultContract,
+    functionName: 'atom',
+    args: [id],
+  })
+  return hexToString(data)
+}
+
+export async function verifyAtom(
+  value: string,
+): Promise<{ exists: boolean; id: Hex | null }> {
   try {
-    const atomHash = keccak256(toHex(value))
-    const atomId = await publicClient.readContract({
-      address: MULTIVAULT_CONTRACT_ADDRESS,
-      abi: multivaultAbi,
-      functionName: 'atomsByHash',
-      args: [atomHash],
-    })
-    return BigInt(atomId as number) > 0n
+    const id = await atomIdOf(value)
+    return { exists: await termExists(id), id }
   } catch (error) {
-    return false
+    console.error('verifyAtom failed:', error)
+    return { exists: false, id: null }
   }
 }
 
 export async function verifyTriple(
-  subjectId: bigint,
-  predicateId: bigint,
-  objectId: bigint,
+  subjectId: Hex,
+  predicateId: Hex,
+  objectId: Hex,
 ) {
-  const multiVaultContract = {
-    address: MULTIVAULT_CONTRACT_ADDRESS as `0x${string}`,
-    abi: multivaultAbi as Abi,
-  }
-
-  // Get the triple hash first
-  const tripleHash = await publicClient.readContract({
+  const tripleId = await publicClient.readContract({
     ...multiVaultContract,
-    functionName: 'tripleHashFromAtoms',
+    functionName: 'calculateTripleId',
     args: [subjectId, predicateId, objectId],
   })
 
-  const contractConfigs = [
-    {
-      ...multiVaultContract,
-      functionName: 'triplesByHash',
-      args: [tripleHash],
-    },
-  ] as const
-
-  const resp: MulticallResponse[] = await publicClient.multicall({
-    contracts: contractConfigs,
-  })
-
-  const tripleId = resp[0].result as bigint
-
-  if (tripleId > 0n) {
-    // Get the atom strings
-    const [subjectData, predicateData, objectData] = (await Promise.all([
-      publicClient.readContract({
-        ...multiVaultContract,
-        functionName: 'atoms',
-        args: [subjectId],
-      }),
-      publicClient.readContract({
-        ...multiVaultContract,
-        functionName: 'atoms',
-        args: [predicateId],
-      }),
-      publicClient.readContract({
-        ...multiVaultContract,
-        functionName: 'atoms',
-        args: [objectId],
-      }),
-    ])) as [`0x${string}`, `0x${string}`, `0x${string}`]
-
-    const subject = Buffer.from(subjectData.slice(2), 'hex').toString()
-    const predicate = Buffer.from(predicateData.slice(2), 'hex').toString()
-    const object = Buffer.from(objectData.slice(2), 'hex').toString()
-
-    // Process all IPFS contents in parallel
-    const [processedSubject, processedPredicate, processedObject] =
-      await Promise.all([
-        processIPFSContent(subject),
-        processIPFSContent(predicate),
-        processIPFSContent(object),
-      ])
-
-    return {
-      exists: true,
-      id: tripleId.toString(),
-      atoms: {
-        subject: processedSubject.decoded,
-        predicate: processedPredicate.decoded,
-        object: processedObject.decoded,
-        rawObject: processedObject.raw,
-      },
-    }
+  if (!(await termExists(tripleId))) {
+    return { exists: false, id: tripleId }
   }
 
+  const [subject, predicate, object] = await Promise.all([
+    readAtomData(subjectId),
+    readAtomData(predicateId),
+    readAtomData(objectId),
+  ])
+
+  const [processedSubject, processedPredicate, processedObject] =
+    await Promise.all([
+      processIPFSContent(subject),
+      processIPFSContent(predicate),
+      processIPFSContent(object),
+    ])
+
   return {
-    exists: false,
-    id: '0',
+    exists: true,
+    id: tripleId,
+    atoms: {
+      subject: processedSubject.decoded,
+      predicate: processedPredicate.decoded,
+      object: processedObject.decoded,
+      rawObject: processedObject.raw,
+    },
   }
 }
 
 export async function verifyHackathon(hackathonTitle: string) {
-  const multiVaultContract = {
-    address: MULTIVAULT_CONTRACT_ADDRESS as `0x${string}`,
-    abi: multivaultAbi as Abi,
-  }
+  const id = await atomIdOf(hackathonTitle)
 
-  const atomHash = keccak256(toHex(hackathonTitle))
-  const atomId = await publicClient.readContract({
-    ...multiVaultContract,
-    functionName: 'atomsByHash',
-    args: [atomHash],
-  })
-
-  if (BigInt(atomId as bigint) > 0n) {
-    const atomData = (await publicClient.readContract({
-      ...multiVaultContract,
-      functionName: 'atoms',
-      args: [atomId as bigint],
-    })) as `0x${string}`
-
-    const content = Buffer.from(atomData.slice(2), 'hex').toString()
-
+  if (await termExists(id)) {
+    const content = await readAtomData(id)
     return {
       exists: true,
+      id,
       ipfsUrl: content.startsWith('ipfs://') ? content : null,
       content: await processIPFSContent(content),
     }
@@ -177,6 +158,7 @@ export async function verifyHackathon(hackathonTitle: string) {
 
   return {
     exists: false,
+    id,
     ipfsUrl: null,
     content: null,
   }

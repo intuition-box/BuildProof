@@ -1,5 +1,5 @@
-export const VALUE_PER_ATOM = BigInt('1000000000000000') // 0.001 ETH par atome
-export const VALUE_PER_TRIPLE = BigInt('1000000000000000') // 0.001 ETH par triple
+// Atom / triple creation costs are read on-chain (Intuition V2 getAtomCost /
+// getTripleCost) by useMultivault — see @lib/intuition/multivault.
 
 export const PRIZE_OPTIONS = [
   { value: 'First Place', label: 'First Place' },
