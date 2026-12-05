@@ -1,28 +1,7 @@
-import { configureClient } from '@0xintuition/graphql'
-
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-
 import { Home } from '../../components/home/home'
 
-// Configure the GraphQL client
-configureClient({
-  apiUrl: 'https://dev.base-sepolia.intuition-api.com/v1/graphql',
-})
-
-// Create a client
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
-
+// Data comes from the Intuition V2 indexer via app/lib/intuition (react-query);
+// the QueryClientProvider is supplied by the root layout.
 export default function App() {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <Home />
-    </QueryClientProvider>
-  )
+  return <Home />
 }

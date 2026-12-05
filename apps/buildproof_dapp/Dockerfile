@@ -1,94 +1,73 @@
-FROM docker.io/node:lts-alpine as base
+# syntax=docker/dockerfile:1
+#
+# BuildProof dapp: installed and built with bun, served with bun (remix-serve).
+#
+# Build context = repository root:
+#   docker build -f apps/buildproof_dapp/Dockerfile -t buildproof-dapp .
+#   docker run -p 8080:8080 buildproof-dapp
+#
+# The image uses its own small bun workspace (apps/buildproof_dapp/docker/):
+# the dapp plus the workspace packages it imports as source. The rest of the
+# monorepo (nx, portal, storybook, pnpm hooks) is not installed.
+# After changing any dependency, refresh the lockfile: see docker/README.md.
 
-ARG ALCHEMY_MAINNET_API_KEY=${ALCHEMY_MAINNET_API_KEY}
-ARG ALCHEMY_API_KEY=${ALCHEMY_API_KEY}
-ARG ALCHEMY_MAINNET_RPC_URL=${ALCHEMY_MAINNET_RPC_URL}
-ARG ALCHEMY_BASE_SEPOLIA_RPC_URL=${ALCHEMY_BASE_SEPOLIA_RPC_URL}
-ARG ALCHEMY_BASE_RPC_URL=${ALCHEMY_BASE_RPC_URL}
-ARG WALLETCONNECT_PROJECT_ID=${WALLETCONNECT_PROJECT_ID}
-ARG SESSION_SECRET=${SESSION_SECRET}
-ARG API_URL=${API_URL}
-ARG API_KEY=${API_KEY}
-ARG PRIVY_APP_ID=${PRIVY_APP_ID}
-ARG PRIVY_APP_SECRET=${PRIVY_APP_SECRET}
-ARG PRIVY_VERIFICATION_KEY=${PRIVY_VERIFICATION_KEY}
-ARG CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME}
-ARG CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY}
-ARG CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET}
-ARG SENTRY_AUTH_TOKEN=${SENTRY_AUTH_TOKEN}
-ARG SENTRY_DSN=${SENTRY_DSN}
-ARG SENTRY_ORG=${SENTRY_ORG}
-ARG SENTRY_PROJECT=${SENTRY_PROJECT}
-ARG ORIGIN_URL=${ORIGIN_URL}
-ARG PHOSPHOR_API_KEY=${PHOSPHOR_API_KEY}
-ARG PHOSPHOR_ADMIN_API_URL=${PHOSPHOR_ADMIN_API_URL}
-ARG PHOSPHOR_COLLECTION_ID=${PHOSPHOR_COLLECTION_ID}
-ARG GTM_TRACKING_ID=${GTM_TRACKING_ID}
-ARG FF_FULL_LOCKDOWN_ENABLED=${FF_FULL_LOCKDOWN_ENABLED}
-ARG FF_INCIDENT_BANNER_ENABLED=${FF_INCIDENT_BANNER_ENABLED}
-ARG FF_GENERIC_BANNER_ENABLED=${FF_GENERIC_BANNER_ENABLED}
-ARG VITE_DEPLOY_ENV=${VITE_DEPLOY_ENV}
+ARG BUN_VERSION=1.3.13
 
-ENV ALCHEMY_MAINNET_API_KEY=${ALCHEMY_MAINNET_API_KEY}
-ENV ALCHEMY_API_KEY=${ALCHEMY_API_KEY}
-ENV ALCHEMY_MAINNET_RPC_URL=${ALCHEMY_MAINNET_RPC_URL}
-ENV ALCHEMY_BASE_SEPOLIA_RPC_URL=${ALCHEMY_BASE_SEPOLIA_RPC_URL}
-ENV ALCHEMY_BASE_RPC_URL=${ALCHEMY_BASE_RPC_URL}
-ENV WALLETCONNECT_PROJECT_ID=${WALLETCONNECT_PROJECT_ID}
-ENV SESSION_SECRET=${SESSION_SECRET}
-ENV API_URL=${API_URL}
-ENV API_KEY=${API_KEY}
-ENV PRIVY_APP_ID=${PRIVY_APP_ID}
-ENV PRIVY_APP_SECRET=${PRIVY_APP_SECRET}
-ENV PRIVY_VERIFICATION_KEY=${PRIVY_VERIFICATION_KEY}
-ENV CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME}
-ENV CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY}
-ENV CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET}
-ENV SENTRY_PROJECT=${SENTRY_PROJECT}
-ENV SENTRY_AUTH_TOKEN=${SENTRY_AUTH_TOKEN}
-ENV SENTRY_DSN=${SENTRY_DSN}
-ENV SENTRY_ORG=${SENTRY_ORG}
-ENV ORIGIN_URL=${ORIGIN_URL}
-ENV PHOSPHOR_API_KEY=${PHOSPHOR_API_KEY}
-ENV PHOSPHOR_ADMIN_API_URL=${PHOSPHOR_ADMIN_API_URL}
-ENV PHOSPHOR_COLLECTION_ID=${PHOSPHOR_COLLECTION_ID}
-ENV GTM_TRACKING_ID=${GTM_TRACKING_ID}
-ENV FF_FULL_LOCKDOWN_ENABLED=${FF_FULL_LOCKDOWN_ENABLED}
-ENV FF_INCIDENT_BANNER_ENABLED=${FF_INCIDENT_BANNER_ENABLED}
-ENV FF_GENERIC_BANNER_ENABLED=${FF_GENERIC_BANNER_ENABLED}
-ENV VITE_DEPLOY_ENV=${VITE_DEPLOY_ENV}
-
+# ---- dependencies (dev included: needed to build) -------------------------
+FROM oven/bun:${BUN_VERSION} AS deps
 WORKDIR /app
+COPY apps/buildproof_dapp/docker/package.json apps/buildproof_dapp/docker/bun.lock ./
+COPY apps/buildproof_dapp/package.json apps/buildproof_dapp/
+COPY packages/1ui/package.json packages/1ui/
+COPY packages/api/package.json packages/api/
+COPY packages/buildproof_ui/package.json packages/buildproof_ui/
+COPY packages/graphql/package.json packages/graphql/
+RUN bun install --frozen-lockfile
 
-COPY package.json \
-    project.json \
-	tsconfig* \
-	nx.json \
-	pnpm*.yaml \
-    .eslintrc.base.cjs \
-    .verdaccio \
-	./
-COPY apps/portal ./apps/portal
-COPY packages ./packages
+# ---- build ----------------------------------------------------------------
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY packages/1ui packages/1ui
+COPY packages/api packages/api
+COPY packages/buildproof_ui packages/buildproof_ui
+COPY packages/graphql packages/graphql
+COPY apps/buildproof_dapp apps/buildproof_dapp
 
-RUN apk add --no-cache \
-	python3 \
-	make \
-	gcc \
-	g++
+# Client-side values, baked into the browser bundle at build time.
+# In Coolify, set them as environment variables with "Build Variable" on.
+# Anything here is public: never pass a secret as a VITE_ variable.
+ARG VITE_DEPLOY_ENV
+ARG VITE_IPFS_GATEWAY
+ARG VITE_ADMIN_API_URL
+ENV VITE_DEPLOY_ENV=${VITE_DEPLOY_ENV} \
+    VITE_IPFS_GATEWAY=${VITE_IPFS_GATEWAY} \
+    VITE_ADMIN_API_URL=${VITE_ADMIN_API_URL} \
+    NODE_ENV=production
 
-RUN npm install -g pnpm@9.0.6
+WORKDIR /app/apps/buildproof_dapp
+RUN bun run build
 
-FROM base as build
-RUN npm add --global nx@latest
-RUN pnpm i
-RUN pnpm run portal:build
+# ---- runtime: production dependencies + build output only ----------------
+FROM oven/bun:${BUN_VERSION} AS runtime
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HOST=0.0.0.0
+COPY apps/buildproof_dapp/docker/package.json apps/buildproof_dapp/docker/bun.lock ./
+COPY apps/buildproof_dapp/package.json apps/buildproof_dapp/
+COPY packages/1ui/package.json packages/1ui/
+COPY packages/api/package.json packages/api/
+COPY packages/buildproof_ui/package.json packages/buildproof_ui/
+COPY packages/graphql/package.json packages/graphql/
+RUN bun install --production --frozen-lockfile
+COPY --from=build /app/apps/buildproof_dapp/build apps/buildproof_dapp/build
 
-FROM base
-COPY --from=build /app /app
-ENV NX_REJECT_UNKNOWN_LOCAL_CACHE=0
-ENV PORT=8080
-ENV HOST=0.0.0.0
-
+# Server-side settings are runtime environment variables, set in Coolify and
+# never baked into the image. INTUITION_PIN_API_KEY is required to submit
+# hackathons (atoms are pinned to IPFS through the Intuition pin API).
+USER bun
+WORKDIR /app/apps/buildproof_dapp
 EXPOSE 8080
-CMD [ "pnpm", "run", "portal:start" ]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD bun -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/app').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+CMD ["bun", "node_modules/@remix-run/serve/dist/cli.js", "./build/server/index.js"]

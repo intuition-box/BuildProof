@@ -1,14 +1,14 @@
-import { usePrivy } from '@privy-io/react-auth'
+import { useAccount } from 'wagmi'
 
 import { useAdminAddresses } from './useAdminAddresses'
 
 export function useIsAdmin() {
-  const { user } = usePrivy()
+  const { address } = useAccount()
   const { adminAddresses, isLoading, error } = useAdminAddresses()
 
   const isAdmin =
-    !isLoading && !error && user?.wallet?.address
-      ? adminAddresses.includes(user.wallet.address.toLowerCase())
+    !isLoading && !error && address
+      ? adminAddresses.includes(address.toLowerCase())
       : false
 
   return {

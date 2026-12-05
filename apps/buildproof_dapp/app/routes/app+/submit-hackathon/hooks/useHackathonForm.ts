@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 
-import { usePrivy } from '@privy-io/react-auth'
+import { useAuth } from '@lib/hooks/useAuth'
 import { useNavigate } from '@remix-run/react'
 import type { Domain, Fund } from '@routes/app+/submit-hackathon/utils/types'
 import { isFormValid } from '@routes/app+/submit-hackathon/utils/validation'
 
 export const useHackathonForm = () => {
   const navigate = useNavigate()
-  const { authenticated, ready, user, login } = usePrivy()
+  const { authenticated, ready, user, login } = useAuth()
 
   // Form states
   const [partnerName, setPartnerName] = useState('')

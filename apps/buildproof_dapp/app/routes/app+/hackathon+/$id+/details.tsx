@@ -1,273 +1,445 @@
-import { Suspense, useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { Skeleton } from '@0xintuition/buildproof_ui'
-import { configureClient, SubAtomDocument } from '@0xintuition/graphql_bp'
 
 import buildproofLogo from '@assets/svg/buildproof-logo.svg'
-import { ipfsToHttpUrl } from '@lib/utils/pinata'
-import { json, LoaderFunctionArgs } from '@remix-run/node'
-import { useOutletContext } from '@remix-run/react'
-import { createClient } from 'graphql-ws'
+import {
+  BLOCK_EXPLORER_URL,
+  SUBMISSION_PREDICATE_LABEL,
+} from '@consts/general'
+import {
+  COUNT_TRIPLES_TO_OBJECT,
+  useIntuitionQuery,
+  type CountTriplesToObjectData,
+  type CountTriplesToObjectVars,
+} from '@lib/intuition'
+import {
+  ipfsToGatewayUrl,
+  metaValue,
+  useHackathonAtom,
+} from '@lib/hooks/useHackathons'
+import { Link, useParams } from '@remix-run/react'
 
-configureClient({
-  apiUrl: 'https://dev.base-sepolia.intuition-api.com/v1/graphql',
-})
-
-const wsClient = createClient({
-  url: 'wss://dev.base-sepolia.intuition-api.com/v1/graphql',
-})
-
-export async function loader({ request, params }: LoaderFunctionArgs) {
+export async function loader() {
   // Parent route handles authentication and common data
   return null
 }
 
-type HackathonContext = {
-  userAddress: string
-  atomId: number
+// ------------------------------------------------------------------ helpers
+
+const DAY = 24 * 60 * 60 * 1000
+
+const parseDate = (value?: string) => {
+  if (!value) return null
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? null : d
 }
 
-export default function HackathonDetails() {
-  const { atomId } = useOutletContext<HackathonContext>()
+const formatDate = (d: Date) =>
+  d.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
 
+/** "in 12 days", "3 weeks ago"… */
+const relative = (from: Date, to: Date) => {
+  const days = Math.round((to.getTime() - from.getTime()) / DAY)
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+  const abs = Math.abs(days)
+  if (abs >= 60) return rtf.format(Math.round(days / 30), 'month')
+  if (abs >= 14) return rtf.format(Math.round(days / 7), 'week')
+  return rtf.format(days, 'day')
+}
+
+/** "4000 USDC" → { amount: 4000, unit: "USDC" } */
+const parseAmount = (label?: string) => {
+  if (!label) return null
+  const m = label.replace(/,/g, '').match(/^\s*([\d.]+)\s*(.*)$/)
+  if (!m) return null
+  const amount = Number(m[1])
+  return Number.isFinite(amount) ? { amount, unit: m[2].trim() } : null
+}
+
+const formatAmount = (n: number) =>
+  n.toLocaleString(undefined, { maximumFractionDigits: 2 })
+
+type Phase = 'upcoming' | 'live' | 'ended' | 'unknown'
+
+function schedule(start: Date | null, end: Date | null, now: Date) {
+  if (!start || !end || end <= start) {
+    return { phase: 'unknown' as Phase, progress: 0, caption: 'Dates not set' }
+  }
+  if (now < start) {
+    return {
+      phase: 'upcoming' as Phase,
+      progress: 0,
+      caption: `Opens ${relative(now, start)}`,
+    }
+  }
+  if (now > end) {
+    return {
+      phase: 'ended' as Phase,
+      progress: 1,
+      caption: `Ended ${relative(now, end)}`,
+    }
+  }
+  const progress = (now.getTime() - start.getTime()) / (end.getTime() - start.getTime())
+  const left = Math.max(1, Math.ceil((end.getTime() - now.getTime()) / DAY))
+  return {
+    phase: 'live' as Phase,
+    progress,
+    caption: `${left} day${left > 1 ? 's' : ''} left`,
+  }
+}
+
+const PHASE_CHIP: Record<Phase, { label: string; cls: string }> = {
+  upcoming: { label: 'Upcoming', cls: 'border-sky-400/40 bg-sky-400/10 text-sky-300' },
+  live: { label: 'Live', cls: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300' },
+  ended: { label: 'Ended', cls: 'border-white/15 bg-white/5 text-white/60' },
+  unknown: { label: 'No dates', cls: 'border-white/15 bg-white/5 text-white/60' },
+}
+
+const PLACES = [
+  { predicate: 'First Place', short: '1st', bar: 'bg-blue-500' },
+  { predicate: 'Second Place', short: '2nd', bar: 'bg-blue-400/70' },
+  { predicate: 'Third Place', short: '3rd', bar: 'bg-blue-300/45' },
+] as const
+
+const card = 'rounded-2xl border border-white/10 bg-[#121214] p-5 md:p-6'
+const eyebrow = 'font-sans text-[11px] font-medium uppercase tracking-[0.14em] text-white/45'
+
+// ------------------------------------------------------------------ page
+
+export default function HackathonDetails() {
+  // `$id` = the hackathon atom's bytes32 term_id
+  const { id } = useParams()
+  return <HackathonInfos hackathonId={id ?? ''} />
+}
+
+function DetailsSkeleton() {
   return (
-    <div className="w-full">
-      <div className="bg-gray-600 p-6 rounded-lg text-white w-full">
-        <Suspense
-          fallback={
-            <div className="space-y-6">
-              <Skeleton className="h-8 w-64 mx-auto" />
-              <div className="flex justify-center gap-2">
-                {[...Array(5)].map((_, i) => (
-                  <Skeleton key={i} className="h-6 w-16" />
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <Skeleton className="h-32 w-full" />
-                <Skeleton className="h-32 w-full" />
-              </div>
-              <div className="grid grid-cols-3 gap-4">
-                <Skeleton className="h-48 w-full" />
-                <Skeleton className="h-48 w-full" />
-                <Skeleton className="h-48 w-full" />
-              </div>
-            </div>
-          }
-        >
-          <HackathonInfos atomId={atomId} />
-        </Suspense>
+    <div className="space-y-6">
+      <Skeleton className="h-56 w-full rounded-2xl" />
+      <Skeleton className="h-10 w-2/3" />
+      <Skeleton className="h-5 w-1/2" />
+      <Skeleton className="h-36 w-full rounded-2xl" />
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Skeleton className="h-56 w-full rounded-2xl lg:col-span-2" />
+        <Skeleton className="h-56 w-full rounded-2xl" />
       </div>
     </div>
   )
 }
 
 interface HackathonInfosProps {
-  atomId: number
+  hackathonId: string
 }
 
-export const HackathonInfos = ({ atomId }: HackathonInfosProps) => {
-  const [ipfsData, setIpfsData] = useState<{
-    name?: string
-    description?: string
-    image?: string
-  }>()
-  const [atomData, setAtomData] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<Error | null>(null)
+export const HackathonInfos = ({ hackathonId }: HackathonInfosProps) => {
+  const { atom, ipfs, isLoading, isLoadingIpfs, error, notFound } =
+    useHackathonAtom(hackathonId)
 
-  useEffect(() => {
-    let unsubscribe: () => void
-
-    try {
-      unsubscribe = wsClient.subscribe(
-        {
-          query: SubAtomDocument,
-          variables: { id: atomId },
-        },
-        {
-          next: (data) => {
-            setAtomData(data.data?.atom)
-            setLoading(false)
-          },
-          error: (err) => {
-            console.error('Subscription error:', err)
-            setError(err instanceof Error ? err : new Error(String(err)))
-            setLoading(false)
-          },
-          complete: () => {
-            setLoading(false)
-          },
-        },
-      )
-    } catch (err) {
-      console.error('Failed to create subscription:', err)
-      setError(err instanceof Error ? err : new Error(String(err)))
-      setLoading(false)
-    }
-
-    return () => {
-      if (unsubscribe) {
-        unsubscribe()
-      }
-    }
-  }, [atomId])
-
-  useEffect(() => {
-    const fetchIpfsData = async () => {
-      if (atomData?.data && atomData.data.startsWith('ipfs://')) {
-        const ipfsHash = atomData.data.replace('ipfs://', '')
-        const ipfsUrl = `https://gateway.pinata.cloud/ipfs/${ipfsHash}`
-        try {
-          const response = await fetch(ipfsUrl)
-          const data = await response.json()
-          setIpfsData(data)
-        } catch (err) {
-          console.error('Error fetching IPFS data:', err)
-        }
-      }
-    }
-
-    fetchIpfsData()
-  }, [atomData?.data])
+  const submissions = useIntuitionQuery<
+    CountTriplesToObjectData,
+    CountTriplesToObjectVars
+  >(
+    ['submission-count'],
+    COUNT_TRIPLES_TO_OBJECT,
+    { objectId: hackathonId, predicateLabel: SUBMISSION_PREDICATE_LABEL },
+    { enabled: !!hackathonId },
+  )
 
   if (error) {
-    console.error('Subscription error:', error)
-    return <div>Error loading hackathon data</div>
-  }
-
-  if (loading) {
+    console.error('Error loading hackathon:', error)
     return (
-      <div className="space-y-6">
-        <Skeleton className="h-8 w-64 mx-auto" />
-        <div className="flex justify-center gap-2">
-          {[...Array(5)].map((_, i) => (
-            <Skeleton key={i} className="h-6 w-16" />
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-4">
-          <Skeleton className="h-32 w-full" />
-          <Skeleton className="h-32 w-full" />
-        </div>
-        <div className="grid grid-cols-3 gap-4">
-          <Skeleton className="h-48 w-full" />
-          <Skeleton className="h-48 w-full" />
-          <Skeleton className="h-48 w-full" />
-        </div>
+      <div className={`${card} text-white/70`}>
+        This hackathon couldn&apos;t be loaded. Check your connection and
+        refresh the page.
+      </div>
+    )
+  }
+  if (isLoading) return <DetailsSkeleton />
+  if (notFound || !atom) {
+    return (
+      <div className={`${card} text-white/70`}>
+        No hackathon exists at this address.{' '}
+        <Link to="/app" className="text-blue-400 hover:text-blue-300">
+          Browse hackathons
+        </Link>
       </div>
     )
   }
 
+  const meta = atom.as_subject_triples
+  const name = atom.label || ipfs?.name || 'Untitled hackathon'
+  const description = ipfs?.description
+  const image = ipfsToGatewayUrl(atom.image) || ipfsToGatewayUrl(ipfs?.image)
+  const tags = (meta ?? [])
+    .filter((t) => t.predicate?.label === 'has tag' && t.object?.label)
+    .map((t) => t.object!.label as string)
+
+  const start = parseDate(metaValue(meta, 'starts_on'))
+  const end = parseDate(metaValue(meta, 'ends_on'))
+  const now = new Date()
+  const sched = schedule(start, end, now)
+
+  const total = parseAmount(metaValue(meta, 'total cash prize'))
+  const places = PLACES.map((p) => ({
+    ...p,
+    value: parseAmount(metaValue(meta, p.predicate)),
+  })).filter((p) => p.value)
+  const unit = total?.unit || places[0]?.value?.unit || ''
+  const splitBase =
+    total?.amount || places.reduce((sum, p) => sum + (p.value?.amount ?? 0), 0)
+
+  const submissionCount = submissions.data?.triples_aggregate.aggregate?.count
+  const chip = PHASE_CHIP[sched.phase]
+
   return (
-    <div className="space-y-6">
-      <h2 className="text-center text-lg font-bold">
-        Basic hackathon information
-      </h2>
-
-      <div className="flex justify-center gap-2 my-2">
-        {[...Array(5)].map((_, i) => (
-          <span key={i} className="bg-gray-400 text-sm px-3 py-1 rounded-full">
-            Tag
-          </span>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <div className="bg-white text-black p-4 rounded">
-          {!atomData
-            ? 'loading...'
-            : ipfsData
-              ? ipfsData.name || 'No name available'
-              : 'Fetching name...'}
+    <article className="space-y-6 pb-10 text-white">
+      {/* ------------------------------------------------ hero */}
+      <header className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#121214]">
+        <div className="relative h-48 md:h-64">
+          <img
+            src={image && !image.startsWith('/') ? image : buildproofLogo}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover opacity-80"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#121214] via-[#121214]/60 to-transparent" />
         </div>
-        <div className="bg-white text-black p-4 rounded">
-          {!atomData
-            ? 'loading...'
-            : ipfsData
-              ? ipfsData.description || 'No description available'
-              : 'Fetching description...'}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-3 gap-4 mt-4">
-        <div className="bg-white p-4 rounded">
-          <h3 className="text-black mb-2">Price pool</h3>
-          <div className="flex justify-center items-center bg-teal-500 text-white w-full py-2 my-1 rounded">
-            {(() => {
-              const triple = atomData?.as_subject_triples?.find(
-                (triple: any) => triple.predicate.label === 'total cash prize',
-              )
-              return atomData
-                ? triple?.object?.label || 'No prize data'
-                : 'loading...'
-            })()}
+        <div className="relative -mt-16 px-5 pb-6 md:-mt-20 md:px-8">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${chip.cls}`}
+            >
+              {sched.phase === 'live' && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 motion-safe:animate-pulse" />
+              )}
+              {chip.label}
+            </span>
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="rounded-full border border-white/10 bg-black/40 px-2.5 py-0.5 text-xs text-white/70"
+              >
+                {tag}
+              </span>
+            ))}
           </div>
+          <div className="mt-3 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">
+              {name}
+            </h1>
+            <Link
+              to="../vote"
+              relative="path"
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-blue-500 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+            >
+              Vote on submissions
+              <span aria-hidden>→</span>
+            </Link>
+          </div>
+          <p className="mt-4 max-w-[65ch] text-[15px] leading-relaxed text-white/70">
+            {description ||
+              (isLoadingIpfs ? 'Loading description…' : 'No description yet.')}
+          </p>
+        </div>
+      </header>
+
+      {/* ------------------------------------------------ schedule (signature) */}
+      <section className={card} aria-labelledby="schedule-title">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="schedule-title" className={eyebrow}>
+            Schedule
+          </h2>
+          <span className="text-sm font-medium text-white/85">{sched.caption}</span>
         </div>
 
-        <div className="bg-white p-4 rounded">
-          <h3 className="text-black mb-2">Dates</h3>
-          <div className="flex justify-center items-center bg-teal-500 text-white w-full py-2 my-1 rounded">
-            {(() => {
-              const triple = atomData?.as_subject_triples?.find(
-                (triple: any) => triple.predicate.label === 'starts_on',
-              )
-              return atomData
-                ? triple?.object?.label || 'No prize data'
-                : 'loading...'
-            })()}
-          </div>
-          <div className="flex justify-center items-center bg-teal-500 text-white w-full py-2 my-1 rounded">
-            {(() => {
-              const triple = atomData?.as_subject_triples?.find(
-                (triple: any) => triple.predicate.label === 'ends_on',
-              )
-              return atomData
-                ? triple?.object?.label || 'No prize data'
-                : 'loading...'
-            })()}
-          </div>
-        </div>
-
-        <div className="bg-gray-300 flex items-center justify-center p-4 rounded">
-          {(() => {
-            if (!atomData) {
-              return (
-                <div className="bg-gray-400 p-8 rounded">
-                  <span className="block text-gray-700">⌛</span>
-                </div>
-              )
-            }
-
-            if (!ipfsData) {
-              return (
-                <div className="bg-gray-400 p-8 rounded">
-                  <span className="block text-gray-700">
-                    Loading IPFS data...
-                  </span>
-                </div>
-              )
-            }
-
-            // Si l'image n'existe pas ou n'est pas une URL valide
-            if (!ipfsData.image || ipfsData.image.startsWith('/')) {
-              return (
-                <img
-                  src={buildproofLogo}
-                  alt="BuildProof Logo"
-                  className="w-full h-full object-cover rounded"
-                />
-              )
-            }
-
-            return (
-              <img
-                src={ipfsToHttpUrl(ipfsData.image)}
-                alt={ipfsData.name || ''}
-                className="w-full h-full object-cover rounded"
+        {start && end ? (
+          <>
+            <div
+              className="relative mt-6 h-2 rounded-full bg-white/10"
+              role="progressbar"
+              aria-label="Hackathon progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(sched.progress * 100)}
+            >
+              <div
+                className={`absolute inset-y-0 left-0 rounded-full ${
+                  sched.phase === 'ended' ? 'bg-white/30' : 'bg-blue-500'
+                }`}
+                style={{ width: `${sched.progress * 100}%` }}
               />
-            )
-          })()}
-        </div>
+              {sched.phase === 'live' && (
+                <div
+                  className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+                  style={{ left: `${sched.progress * 100}%` }}
+                >
+                  <div className="h-4 w-4 rounded-full border-2 border-[#121214] bg-white shadow-[0_0_0_4px_rgba(59,130,246,0.35)]" />
+                  <div className="absolute left-1/2 top-6 -translate-x-1/2 whitespace-nowrap text-[11px] font-medium text-white/80">
+                    Today
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="mt-8 flex justify-between font-mono text-sm tabular-nums">
+              <div>
+                <div className={eyebrow}>Starts</div>
+                <div className="mt-1 text-white/90">{formatDate(start)}</div>
+              </div>
+              <div className="text-center">
+                <div className={eyebrow}>Duration</div>
+                <div className="mt-1 text-white/90">
+                  {Math.round((end.getTime() - start.getTime()) / DAY)} days
+                </div>
+              </div>
+              <div className="text-right">
+                <div className={eyebrow}>Ends</div>
+                <div className="mt-1 text-white/90">{formatDate(end)}</div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="mt-3 text-sm text-white/60">
+            The organizer hasn&apos;t published start and end dates yet.
+          </p>
+        )}
+      </section>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* ------------------------------------------------ prize pool */}
+        <section className={`${card} lg:col-span-2`} aria-labelledby="prize-title">
+          <h2 id="prize-title" className={eyebrow}>
+            Prize pool
+          </h2>
+          {total || places.length ? (
+            <>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="font-mono text-4xl font-semibold tabular-nums">
+                  {formatAmount(splitBase)}
+                </span>
+                <span className="text-lg text-white/60">{unit}</span>
+              </div>
+
+              {places.length > 0 && (
+                <>
+                  <div
+                    className="mt-5 flex h-3 overflow-hidden rounded-full bg-white/10"
+                    aria-hidden
+                  >
+                    {places.map((p) => (
+                      <div
+                        key={p.predicate}
+                        className={`${p.bar} border-r-2 border-[#121214] last:border-r-0`}
+                        style={{
+                          width: `${((p.value?.amount ?? 0) / (splitBase || 1)) * 100}%`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <ul className="mt-5 divide-y divide-white/5">
+                    {places.map((p) => (
+                      <li
+                        key={p.predicate}
+                        className="flex items-center justify-between py-2.5"
+                      >
+                        <span className="flex items-center gap-3">
+                          <span className={`h-2.5 w-2.5 rounded-full ${p.bar}`} />
+                          <span className="text-white/85">{p.predicate}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-white/90">
+                          {formatAmount(p.value!.amount)}{' '}
+                          <span className="text-white/50">{p.value!.unit}</span>
+                          <span className="ml-3 inline-block w-12 text-right text-xs text-white/45">
+                            {Math.round(((p.value?.amount ?? 0) / (splitBase || 1)) * 100)}%
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </>
+          ) : (
+            <p className="mt-3 text-sm text-white/60">No prizes announced yet.</p>
+          )}
+        </section>
+
+        {/* ------------------------------------------------ facts */}
+        <aside className={card} aria-label="Hackathon facts">
+          <dl className="space-y-5">
+            <div>
+              <dt className={eyebrow}>Submissions</dt>
+              <dd className="mt-1 flex items-baseline justify-between">
+                <span className="font-mono text-3xl font-semibold tabular-nums">
+                  {submissionCount ?? '—'}
+                </span>
+                <Link
+                  to="../vote"
+                  relative="path"
+                  className="text-sm text-blue-400 hover:text-blue-300"
+                >
+                  See all →
+                </Link>
+              </dd>
+            </div>
+            <div>
+              <dt className={eyebrow}>Organizer</dt>
+              <dd className="mt-1">
+                <a
+                  href={`${BLOCK_EXPLORER_URL}/address/${atom.creator?.id ?? ''}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono text-sm text-white/85 hover:text-white"
+                >
+                  {atom.creator?.label && !atom.creator.label.startsWith('0x')
+                    ? atom.creator.label
+                    : shortHex(atom.creator?.id)}{' '}
+                  <span aria-hidden className="text-white/40">↗</span>
+                </a>
+              </dd>
+            </div>
+            <div>
+              <dt className={eyebrow}>Listed on-chain</dt>
+              <dd className="mt-1 font-mono text-sm tabular-nums text-white/85">
+                {atom.created_at ? formatDate(new Date(atom.created_at)) : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className={eyebrow}>Hackathon ID</dt>
+              <dd className="mt-1">
+                <CopyId value={atom.term_id} />
+              </dd>
+            </div>
+          </dl>
+        </aside>
       </div>
-    </div>
+    </article>
+  )
+}
+
+const shortHex = (v?: string | null) =>
+  v ? `${v.slice(0, 6)}…${v.slice(-4)}` : '—'
+
+function CopyId({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        await navigator.clipboard?.writeText(value)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      }}
+      className="group inline-flex items-center gap-2 rounded-md font-mono text-sm text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+      aria-label="Copy hackathon ID"
+    >
+      {shortHex(value)}
+      <span className="text-xs text-white/45 group-hover:text-white/70">
+        {copied ? 'Copied' : 'Copy'}
+      </span>
+    </button>
   )
 }

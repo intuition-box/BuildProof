@@ -1,3 +1,5 @@
+import type { Hex } from 'viem'
+
 export interface Fund {
   ticker: string
   amount: string
@@ -29,7 +31,7 @@ export interface Prize {
 }
 
 export interface AtomIds {
-  [key: string]: bigint
+  [key: string]: Hex
 }
 
 export interface Triple {
@@ -37,20 +39,21 @@ export interface Triple {
   predicate: string
   object: string | number
   displayValue?: string
-  subjectId?: bigint
-  predicateId?: bigint
-  objectId?: bigint
+  subjectId?: Hex
+  predicateId?: Hex
+  objectId?: Hex
 }
 
 export interface AtomResult {
   value: string
-  id: bigint | null
+  id: Hex | null
 }
 
+/** bytes32 Intuition V2 term ids */
 export interface TripleToCreate {
-  subjectId: bigint
-  predicateId: bigint
-  objectId: bigint
+  subjectId: Hex
+  predicateId: Hex
+  objectId: Hex
 }
 
 export type TripleDisplay = Omit<

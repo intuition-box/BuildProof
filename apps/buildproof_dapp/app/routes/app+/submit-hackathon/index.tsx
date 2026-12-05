@@ -2,8 +2,7 @@ import React, { useEffect, useState } from 'react'
 
 import { useDomainFunds } from '@lib/hooks/useDomainFunds'
 import { hashDataToIPFS } from '@lib/utils/ipfs-utils'
-import { json, LoaderFunctionArgs } from '@remix-run/node'
-import { useLoaderData, useNavigate } from '@remix-run/react'
+import { useNavigate } from '@remix-run/react'
 import {
   IpfsAtomInput,
   useAtomCreation,
@@ -22,27 +21,11 @@ import { AdminRoute } from 'app/components/auth/admin-route'
 import { ConfirmationDialog } from 'app/components/submit-hackathon/ConfirmationDialog'
 import { HackathonDetailsForm } from 'app/components/submit-hackathon/HackathonDetailsForm'
 import { PrizeDistributionForm } from 'app/components/submit-hackathon/PrizeDistributionForm'
-import { usePublicClient } from 'wagmi'
+import type { Hex } from 'viem'
 
-export type LoaderData = {
-  env: {
-    PINATA_JWT: string | null
-  }
-}
-
-export async function loader({ request }: LoaderFunctionArgs) {
-  const pinataJwt = import.meta.env.Vite_PINATA_JWT_KEY
-  return json<LoaderData>({
-    env: {
-      PINATA_JWT: pinataJwt || null,
-    },
-  })
-}
 
 const SubmitHackathon = () => {
-  const { env } = useLoaderData<typeof loader>()
   const navigate = useNavigate()
-  const publicClient = usePublicClient()
   const { domainFunds, isLoading: isLoadingFunds } = useDomainFunds()
   const [userAdminDomains, setUserAdminDomains] = useState<Domain[]>([])
   const [displayTriples, setDisplayTriples] = useState<Triple[]>([])
@@ -76,7 +59,9 @@ const SubmitHackathon = () => {
 
       try {
         const userAddress = auth.user.wallet.address.toLowerCase()
-        const response = await fetch('http://217.154.8.211/api/users')
+        const response = await fetch(
+          import.meta.env.VITE_ADMIN_API_URL || 'http://217.154.8.211/api/users',
+        )
         const userData = await response.json()
         const userInfo = userData.find(
           (u: any) => u.address.toLowerCase() === userAddress,
@@ -244,23 +229,18 @@ const SubmitHackathon = () => {
 
       // S'assurer que tous les atomes existent et obtenir leurs IDs
       const finalMapping = await ensureAtomsExist(atomMapping)
-      // Créer les triples avec les IDs
+      // Build the triples from the (bytes32) atom ids
       const triplesToCreate = await createTriples(
-        Object.entries(finalMapping).reduce(
-          (acc, [role, info]) => ({
-            ...acc,
-            [role]: info.id as bigint,
-          }),
-          {},
-        ),
+        Object.fromEntries(
+          Object.entries(finalMapping).map(([role, info]) => [role, info.id]),
+        ) as Record<string, Hex>,
       )
 
-      // Créer les triples en une seule transaction
-      const triplesHash = await writeBatchCreateTriple(triplesToCreate)
-      await publicClient?.waitForTransactionReceipt({ hash: triplesHash })
+      // Create the missing triples in one transaction (waits for the receipt)
+      await writeBatchCreateTriple(triplesToCreate)
 
       setters.setShowConfirmation(false)
-      navigate(`/hackathonDetails/${finalMapping['hackathon'].id?.toString()}`)
+      navigate(`/app/hackathon/${finalMapping['hackathon'].id}/overview`)
     } catch (error) {
       console.error('Transaction error:', error)
       alert(error instanceof Error ? error.message : 'Transaction failed')

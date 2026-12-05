@@ -1,3 +1,4 @@
+import { CURRENCY_SYMBOL } from 'app/consts'
 import {
   Tooltip,
   TooltipContent,
@@ -15,7 +16,7 @@ export const UsdTooltip = ({
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger>{ethValue} ETH</TooltipTrigger>
+        <TooltipTrigger>{ethValue} {CURRENCY_SYMBOL}</TooltipTrigger>
         <TooltipContent>${usdValue} USD</TooltipContent>
       </Tooltip>
     </TooltipProvider>

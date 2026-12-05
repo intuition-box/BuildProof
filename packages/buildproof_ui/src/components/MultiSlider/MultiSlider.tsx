@@ -13,6 +13,9 @@ interface MultiSliderProps extends React.HTMLAttributes<HTMLDivElement> {
   slider: SliderItem
 }
 
+/** Percentages are shown and typed with at most 2 decimals. */
+const round2 = (n: number) => Math.round(n * 100) / 100
+
 const MultiSlider = ({ slider, className, ...props }: MultiSliderProps) => {
 
   const handleValueChange = (onChange: (value: number) => void, currentId: string) => (value: number[]) => {
@@ -34,25 +37,28 @@ const MultiSlider = ({ slider, className, ...props }: MultiSliderProps) => {
         <div key={slider.id} className="flex items-center gap-4 w-full">
           {/* Pourcentage avec input intégré */}
           <div className={cn(
-            "min-w-[60px] text-center rounded px-2 py-1 flex items-center justify-center",
+            "min-w-[84px] text-center rounded px-2 py-1 flex items-center justify-center",
             slider.value === 0 ? 'bg-gray-700' :
               slider.value > 0 ? 'bg-for text-white' : 'bg-against text-white'
           )}>
             <div className="flex items-center">
               <input
                 type="number"
-                value={slider.value}
+                value={round2(slider.value)}
+                step="0.01"
                 onChange={(e) => {
-                  // const value = Math.max(-100, Math.min(100, Number(e.target.value)));
-                  slider.onChange(Number(e.target.value));
+                  slider.onChange(round2(Number(e.target.value)));
                 }}
                 onBlur={(e) => {
                   if (slider.onChangeEnd) {
-                    slider.onChangeEnd(Number(e.target.value));
+                    slider.onChangeEnd(round2(Number(e.target.value)));
                   }
                 }}
+                aria-label="Share of your stake (%)"
                 className={cn(
-                  "w-[40px] bg-transparent text-center text-sm font-medium",
+                  // wide enough for "-100.00"; hide the native spinner arrows
+                  "w-[58px] bg-transparent text-right text-sm font-medium tabular-nums",
+                  "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
                   "focus:outline-none",
                   "text-white placeholder-white/50"
                 )}
@@ -60,7 +66,7 @@ const MultiSlider = ({ slider, className, ...props }: MultiSliderProps) => {
                 max="100"
                 placeholder="0"
               />
-              <span className="text-sm font-medium">%</span>
+              <span className="ml-0.5 text-sm font-medium">%</span>
             </div>
           </div>
 

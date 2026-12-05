@@ -8,53 +8,84 @@ import {
   IconName,
 } from '@0xintuition/buildproof_ui'
 
-import { usePrivy } from '@privy-io/react-auth'
+import { useAuth } from '@lib/hooks/useAuth'
+import { ConnectButton } from '@rainbow-me/rainbowkit'
 import { useNavigate } from '@remix-run/react'
 
-export function AuthButton() {
-  const { login, logout, authenticated, ready, user } = usePrivy()
+/** `compact`: smaller variant for the mobile top bar. */
+export function AuthButton({ compact = false }: { compact?: boolean }) {
+  const { logout } = useAuth()
   const navigate = useNavigate()
 
-  if (!ready) return null
-
-  if (!authenticated) {
-    return (
-      <Button
-        onClick={login}
-        variant="primary"
-        size="md"
-        className="rounded-full"
-      >
-        Connect Wallet
-      </Button>
-    )
-  }
-
-  const truncatedAddress = user?.wallet?.address
-    ? `${user.wallet.address.slice(0, 6)}...${user.wallet.address.slice(-4)}`
-    : 'Connected'
-
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="primary" size="md" className="rounded-full gap-2">
-          <Icon name={IconName.wallet} className="h-4 w-4" />
-          {truncatedAddress}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48 mt-2 rounded-lg">
-        <DropdownMenuItem
-          onClick={() => navigate('/app/profile')}
-          className="gap-2"
-        >
-          <Icon name={IconName.personCircle} className="h-4 w-4" />
-          Profile
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={logout} className="gap-2">
-          <Icon name={IconName.arrowBoxLeft} className="h-4 w-4" />
-          Disconnect
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <ConnectButton.Custom>
+      {({
+        account,
+        chain,
+        openConnectModal,
+        openChainModal,
+        mounted,
+      }) => {
+        if (!mounted) return null
+
+        if (!account || !chain) {
+          return (
+            <Button
+              onClick={openConnectModal}
+              variant="primary"
+              size={compact ? 'sm' : 'md'}
+              className="rounded-full whitespace-nowrap"
+            >
+              {compact ? 'Connect' : 'Connect Wallet'}
+            </Button>
+          )
+        }
+
+        if (chain.unsupported) {
+          return (
+            <Button
+              onClick={openChainModal}
+              variant="destructive"
+              size={compact ? 'sm' : 'md'}
+              className="rounded-full whitespace-nowrap"
+            >
+              Wrong network
+            </Button>
+          )
+        }
+
+        return (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="primary"
+                size={compact ? 'sm' : 'md'}
+                className="rounded-full gap-2 whitespace-nowrap"
+              >
+                <Icon name={IconName.wallet} className="h-4 w-4" />
+                {account.ensName ?? account.displayName}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48 mt-2 rounded-lg">
+              <DropdownMenuItem
+                onClick={() => navigate('/app/profile')}
+                className="gap-2"
+              >
+                <Icon name={IconName.personCircle} className="h-4 w-4" />
+                Profile
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={openChainModal} className="gap-2">
+                <Icon name={IconName.chainLink} className="h-4 w-4" />
+                {chain.name ?? 'Switch network'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={logout} className="gap-2">
+                <Icon name={IconName.arrowBoxLeft} className="h-4 w-4" />
+                Disconnect
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )
+      }}
+    </ConnectButton.Custom>
   )
 }

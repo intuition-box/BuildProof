@@ -1,10 +1,10 @@
-import { Input, Switch } from '@0xintuition/buildproof_ui'
+import { Input } from '@0xintuition/buildproof_ui'
 
 import { SupportedCurrency } from './types'
 
 interface CurrencyToggleProps {
+  /** TRUST / tTRUST (no USD conversion: TRUST has no on-chain price feed here) */
   currency: SupportedCurrency
-  onToggle: () => void
   ethAmount: string
   setEthAmount: (value: string) => void
   totalAbsoluteValue: number
@@ -13,61 +13,39 @@ interface CurrencyToggleProps {
 
 export const CurrencyToggle = ({
   currency,
-  onToggle,
   ethAmount,
   setEthAmount,
   totalAbsoluteValue,
   resetAllSliders,
 }: CurrencyToggleProps) => {
   const handleInputChange = (value: string) => {
-    if (currency === '$') {
-      const [whole, decimal] = value.split('.')
-      if (decimal && decimal.length > 2) {
-        value = `${whole}.${decimal.slice(0, 2)}`
-      }
-    }
     setEthAmount(value)
   }
 
   return (
-    <div className="flex items-center gap-14">
-      <div className="flex-shrink-0 flex items-center gap-2 border border-white/20 rounded-lg p-4 min-w-[400px]">
-        <span className="text-sm text-white whitespace-nowrap">
-          Your Total stakes
-          <br />
-          for this hackathon
+    <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-2 md:gap-8">
+      <div className="flex min-w-0 items-center gap-2 rounded-lg border border-white/20 p-4">
+        <span className="text-sm text-white">
+          Your total stake
+          <br className="hidden sm:block" /> for this hackathon
         </span>
-        <div className="w-[120px] flex-shrink-0">
+        <div className="ml-auto w-[110px] min-w-0 shrink sm:w-[120px]">
           <Input
             type="number"
             value={ethAmount}
             onChange={(e) => handleInputChange(e.target.value)}
             className="h-8 bg-transparent text-white border-white/20"
-            step={currency === '$' ? '0.01' : '0.001'}
+            step="0.001"
             min="0"
           />
         </div>
         <div className="flex-shrink-0 flex items-center gap-2 bg-white/10 px-3 py-1 rounded-lg border border-white/10">
-          <span
-            className={`text-sm ${currency === 'ETH' ? 'text-primary font-bold' : 'text-white/60'}`}
-          >
-            ETH
-          </span>
-          <Switch
-            checked={currency === '$'}
-            onCheckedChange={onToggle}
-            className="data-[state=checked]:bg-accent mx-1"
-          />
-          <span
-            className={`text-sm ${currency === '$' ? 'text-accent font-bold' : 'text-white/60'}`}
-          >
-            USD
-          </span>
+          <span className="text-sm text-primary font-bold">{currency}</span>
         </div>
       </div>
 
-      <div className="flex-shrink-0 flex items-center gap-2 border border-white/20 rounded-lg p-4 min-w-[400px] min-h-[70px]">
-        <div className="flex-1 flex flex-col gap-2">
+      <div className="flex min-h-[70px] min-w-0 items-center gap-2 rounded-lg border border-white/20 p-4">
+        <div className="flex flex-1 flex-col gap-2">
           <div className="flex justify-between items-center">
             <div className="text-sm text-white whitespace-nowrap flex-shrink-0">
               Total Stakes placed
@@ -86,6 +64,7 @@ export const CurrencyToggle = ({
         {totalAbsoluteValue > 0 && (
           <button
             onClick={resetAllSliders}
+            aria-label="Reset all votes"
             className="ml-2 p-1 rounded-full hover:bg-white/10 flex-shrink-0"
           >
             <svg

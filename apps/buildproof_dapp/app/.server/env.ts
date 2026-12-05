@@ -11,16 +11,10 @@ const schema = z.object({
   DEPLOY_ENV: z.enum(['production', 'staging', 'development'] as const), // based on the environment context
   API_URL: z.string(),
   WALLETCONNECT_PROJECT_ID: z.string(),
-  ALCHEMY_MAINNET_RPC_URL: z.string(),
-  ALCHEMY_BASE_SEPOLIA_RPC_URL: z.string(),
-  ALCHEMY_BASE_RPC_URL: z.string(),
-  ALCHEMY_SEPOLIA_RPC_URL: z.string(),
-  MULTIVAULT_ADDRESS_BASE_SEPOLIA: z.string(),
-  MULTIVAULT_ADDRESS_BASE_MAINNET: z.string(),
+  /** optional: Ethereum mainnet RPC for ENS + ETH price feed (server only) */
+  ALCHEMY_MAINNET_RPC_URL: z.string().optional(),
   ORIGIN_URL: z.string(),
-  PRIVY_APP_ID: z.string(),
   GTM_TRACKING_ID: z.string(),
-  PINATA_JWT: z.string(),
   featureFlagsSchema,
 })
 
@@ -59,18 +53,8 @@ export function getEnv() {
     DEPLOY_ENV: process.env.DEPLOY_ENV,
     API_URL: process.env.API_URL,
     WALLETCONNECT_PROJECT_ID: process.env.WALLETCONNECT_PROJECT_ID,
-    ALCHEMY_MAINNET_RPC_URL: process.env.ALCHEMY_MAINNET_RPC_URL,
-    ALCHEMY_BASE_SEPOLIA_RPC_URL: process.env.ALCHEMY_BASE_SEPOLIA_RPC_URL,
-    ALCHEMY_BASE_RPC_URL: process.env.ALCHEMY_BASE_RPC_URL,
-    ALCHEMY_SEPOLIA_RPC_URL: process.env.ALCHEMY_SEPOLIA_RPC_URL,
-    MULTIVAULT_ADDRESS_BASE_SEPOLIA:
-      process.env.MULTIVAULT_ADDRESS_BASE_SEPOLIA,
-    MULTIVAULT_ADDRESS_BASE_MAINNET:
-      process.env.MULTIVAULT_ADDRESS_BASE_MAINNET,
     ORIGIN_URL: process.env.ORIGIN_URL,
-    PRIVY_APP_ID: process.env.PRIVY_APP_ID,
     GTM_TRACKING_ID: process.env.GTM_TRACKING_ID,
-    PINATA_JWT: process.env.PINATA_JWT,
     // Feature flags
     FF_GENERIC_BANNER_ENABLED: process.env.FF_GENERIC_BANNER_ENABLED,
     FF_INCIDENT_BANNER_ENABLED: process.env.FF_INCIDENT_BANNER_ENABLED,

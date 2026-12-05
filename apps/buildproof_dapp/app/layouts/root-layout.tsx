@@ -12,7 +12,7 @@ import {
   SidebarNavItem,
 } from '@0xintuition/buildproof_ui'
 
-import { usePrivy } from '@privy-io/react-auth'
+import { useAuth } from '@lib/hooks/useAuth'
 import { Link } from '@remix-run/react'
 
 import buildproofLogo from '../assets/svg/buildproof-logo.svg'
@@ -23,14 +23,11 @@ interface RootLayoutProps {
 }
 
 const RootLayout: React.FC<RootLayoutProps> = ({ children }) => {
-  const { authenticated, ready } = usePrivy()
+  const { authenticated, ready } = useAuth()
 
   return (
     <SidebarLayoutProvider>
       <SidebarLayout>
-        <div className="absolute top-4 right-4 z-50">
-          <AuthButton />
-        </div>
         <SidebarLayoutNav>
           <SidebarLayoutNavHeader>
             <SidebarLayoutNavHeaderButton
@@ -38,16 +35,24 @@ const RootLayout: React.FC<RootLayoutProps> = ({ children }) => {
               textLogo={<span>BuildProof</span>}
               productLogo={<span>Dapp</span>}
             />
+            {/* mobile: wallet button in the top bar, next to the menu toggle */}
+            <div className="ml-auto mr-1 shrink-0 min-[1100px]:hidden">
+              <AuthButton compact />
+            </div>
           </SidebarLayoutNavHeader>
           <SidebarLayoutNavBody>
             <Link to="/app">
               <SidebarNavItem iconName={IconName.layoutGrid} label="Home" />
             </Link>
+            <Link to="/app/activity">
+              <SidebarNavItem iconName={IconName.lightningBolt} label="Activity" />
+            </Link>
+            <Link to="/app/vote-list">
+              <SidebarNavItem iconName={IconName.medal} label="Vote List" />
+            </Link>
+            {/* wallet actions: only once connected */}
             {authenticated && (
               <>
-                <Link to="/app/vote-list">
-                  <SidebarNavItem iconName={IconName.medal} label="Vote List" />
-                </Link>
                 <Link to="/app/submit-project">
                   <SidebarNavItem
                     iconName={IconName.medal}
@@ -73,7 +78,20 @@ const RootLayout: React.FC<RootLayoutProps> = ({ children }) => {
             )}
           </SidebarLayoutNavBody>
         </SidebarLayoutNav>
-        <SidebarLayoutContent>{children}</SidebarLayoutContent>
+        <SidebarLayoutContent>
+          <div className="flex w-full min-w-0 flex-col">
+            {/* desktop: wallet button in its own row, so it never covers
+                page content (the shared layout goes mobile < 1100px) */}
+            <div className="hidden justify-end px-4 pt-4 min-[1100px]:flex">
+              <AuthButton />
+            </div>
+            {/* one centered container for every page; min-w-0 lets pages
+                shrink to the screen instead of being clipped */}
+            <div className="mx-auto w-full min-w-0 max-w-[1200px] px-4">
+              {children}
+            </div>
+          </div>
+        </SidebarLayoutContent>
       </SidebarLayout>
     </SidebarLayoutProvider>
   )

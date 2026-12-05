@@ -1,11 +1,22 @@
 import { ClaimPosition } from '@0xintuition/buildproof_ui'
 
-export type SupportedCurrency = 'ETH' | '$'
+import type { Hex } from 'viem'
+
+/**
+ * Display currency. Intuition V2 stakes are denominated in TRUST (tTRUST on
+ * testnet) — see `CURRENCY_SYMBOL`. There is no USD conversion: the old
+ * ETH/$ toggle used the ETH price, which says nothing about TRUST.
+ */
+export type SupportedCurrency = string
 
 export interface VoteItem {
-  id: string
+  /** triple term_id (FOR side) */
+  id: Hex
+  /** counter-triple term_id (AGAINST side) */
+  counterTermId: Hex
   numPositionsFor: number
   numPositionsAgainst: number
+  /** wei strings (total_assets of each side) */
   totalTVL: string
   tvlFor: string
   tvlAgainst: string
@@ -14,13 +25,12 @@ export interface VoteItem {
   predicate: string
   object: string
   votesCount: number
-  totalEth: number
+  /** connected user's shares on the side they hold (wei string) */
+  userShares?: string
+  /** value of those shares in assets (wei string) */
   userPosition?: string
   positionDirection?: (typeof ClaimPosition)[keyof typeof ClaimPosition]
-  vault?: {
-    current_share_price: string
-  }
-  counter_vault?: {
-    current_share_price: string
-  }
+  /** current share price of each side (wei string, 1e18 = 1 asset/share) */
+  forSharePrice: string
+  againstSharePrice: string
 }

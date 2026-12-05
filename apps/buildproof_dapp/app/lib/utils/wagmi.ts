@@ -1,50 +1,60 @@
-import { createConfig } from '@privy-io/wagmi'
-import { base, baseSepolia, mainnet } from 'viem/chains'
-import { Config, http } from 'wagmi'
+import { connectorsForWallets } from '@rainbow-me/rainbowkit'
+import {
+  coinbaseWallet,
+  injectedWallet,
+  metaMaskWallet,
+  rabbyWallet,
+  rainbowWallet,
+  walletConnectWallet,
+} from '@rainbow-me/rainbowkit/wallets'
+import {
+  INTUITION,
+  intuitionMainnet,
+  intuitionTestnet,
+} from '@lib/intuition/network'
+import { Config, createConfig, http } from 'wagmi'
 
-const alchemyMainnetRpcUrl =
+const readEnv = <K extends keyof Window['ENV']>(key: K) =>
   typeof window !== 'undefined'
-    ? window.ENV?.ALCHEMY_MAINNET_RPC_URL
-    : process.env.ALCHEMY_MAINNET_RPC_URL
+    ? window.ENV?.[key]
+    : (process.env[key as string] as Window['ENV'][K])
 
-const alchemyBaseRpcUrl =
-  typeof window !== 'undefined'
-    ? window.ENV?.ALCHEMY_BASE_RPC_URL
-    : process.env.ALCHEMY_BASE_RPC_URL
+const walletConnectProjectId = readEnv('WALLETCONNECT_PROJECT_ID')
 
-const alchemyBaseSepoliaRpcUrl =
-  typeof window !== 'undefined'
-    ? window.ENV?.ALCHEMY_BASE_SEPOLIA_RPC_URL
-    : process.env.ALCHEMY_BASE_SEPOLIA_RPC_URL
+// WalletConnect-based wallets need a project ID; without one, offer only
+// browser-injected wallets so the modal still works locally.
+const wallets = walletConnectProjectId
+  ? [
+      injectedWallet,
+      metaMaskWallet,
+      coinbaseWallet,
+      rabbyWallet,
+      rainbowWallet,
+      walletConnectWallet,
+    ]
+  : [injectedWallet, coinbaseWallet, rabbyWallet]
 
-const originUrl =
-  typeof window !== 'undefined'
-    ? window.ENV?.ORIGIN_URL
-    : process.env.ORIGIN_URL
+const connectors = connectorsForWallets(
+  [{ groupName: 'Wallets', wallets }],
+  {
+    appName: 'BuildProof',
+    projectId: walletConnectProjectId || 'buildproof-local',
+  },
+)
+
+// Intuition L3 only (V2). The active network (testnet in dev, mainnet in
+// prod) is listed first so RainbowKit / wagmi treat it as the default.
+const chains =
+  INTUITION.key === 'mainnet'
+    ? ([intuitionMainnet, intuitionTestnet] as const)
+    : ([intuitionTestnet, intuitionMainnet] as const)
 
 export const wagmiConfig: Config = createConfig({
-  chains: [mainnet, base, baseSepolia],
+  connectors,
+  chains,
+  ssr: true,
   transports: {
-    [mainnet.id]: http(alchemyMainnetRpcUrl, {
-      fetchOptions: {
-        headers: {
-          Origin: originUrl,
-        },
-      },
-    }),
-    [base.id]: http(alchemyBaseRpcUrl, {
-      fetchOptions: {
-        headers: {
-          Origin: originUrl,
-        },
-      },
-    }),
-    [baseSepolia.id]: http(alchemyBaseSepoliaRpcUrl, {
-      fetchOptions: {
-        headers: {
-          Origin: originUrl,
-        },
-      },
-    }),
+    [intuitionMainnet.id]: http(),
+    [intuitionTestnet.id]: http(),
   },
 })

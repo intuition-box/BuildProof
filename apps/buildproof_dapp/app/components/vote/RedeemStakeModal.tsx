@@ -8,39 +8,40 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  toast,
 } from '@0xintuition/buildproof_ui'
 
-import { formatUnits, parseEther } from 'viem'
-
-import { multivaultAbi } from '../../lib/abis/multivault'
-import { useRedeemTriple } from '../../lib/hooks/useRedeemTriple'
+import { CURRENCY_SYMBOL } from '@consts/general'
+import { useMultivault } from '@lib/intuition'
+import { useQueryClient } from '@tanstack/react-query'
+import type { Hex } from 'viem'
 
 interface RedeemStakeModalProps {
   isOpen: boolean
   onClose: () => void
-  claimId: string
+  /** term the user holds shares in: triple term_id (FOR) or counter_term_id (AGAINST) */
+  termId: Hex
+  /** value of the user's position, in TRUST (display only) */
   maxStake: number
-  contractAddress: string
   userAddress: string
+  /** user's shares in `termId` (wei string) */
   totalShares: string
+  currency?: string
 }
 
 export function RedeemStakeModal({
   isOpen,
   onClose,
-  claimId,
+  termId,
   maxStake,
-  contractAddress,
   userAddress,
   totalShares,
+  currency = CURRENCY_SYMBOL,
 }: RedeemStakeModalProps) {
   const [displayAmount, setDisplayAmount] = useState(maxStake)
-
-  const {
-    writeContractAsync: redeemTriple,
-    awaitingWalletConfirmation,
-    awaitingOnChainConfirmation,
-  } = useRedeemTriple(contractAddress)
+  const { redeem, isPending: awaitingWallet } = useMultivault()
+  const [isRedeeming, setIsRedeeming] = useState(false)
+  const queryClient = useQueryClient()
 
   useEffect(() => {
     if (isOpen && !userAddress) {
@@ -56,41 +57,34 @@ export function RedeemStakeModal({
       return
     }
 
-    if (!totalShares) {
+    const shares = BigInt(totalShares || '0')
+    if (shares <= 0n) {
       console.error('Missing share information', { totalShares })
       return
     }
 
     try {
-      const percentage = displayAmount / maxStake
-      let sharesToRedeem: bigint
+      setIsRedeeming(true)
+      const percentage = maxStake > 0 ? displayAmount / maxStake : 1
+      // Redeem the same fraction of shares as of value; 'max' for 100%
+      const sharesToRedeem: bigint | 'max' =
+        percentage >= 1
+          ? 'max'
+          : (shares * BigInt(Math.floor(percentage * 1_000_000))) / 1_000_000n
 
-      if (percentage >= 1) {
-        // Pour 100%, utiliser directement le nombre total de shares
-        sharesToRedeem = BigInt(totalShares)
-      } else {
-        // Pour un pourcentage partiel, utiliser le même pourcentage sur les shares
-        sharesToRedeem = BigInt(Math.floor(Number(totalShares) * percentage))
-      }
-
-      console.log('Redeeming shares:', {
-        displayAmount,
-        maxStake,
-        percentage,
-        sharesToRedeem: sharesToRedeem.toString(),
-        totalShares,
-      })
-
-      const tx = await redeemTriple({
-        address: `0x1A6950807E33d5bC9975067e6D6b5Ea4cD661665`,
-        abi: multivaultAbi,
-        functionName: 'redeemTriple',
-        args: [sharesToRedeem, userAddress as `0x${string}`, claimId],
-      })
-
+      await redeem(termId, sharesToRedeem)
+      toast.success('Stake redeemed')
+      await queryClient.invalidateQueries({ queryKey: ['intuition'] })
       onClose()
     } catch (error) {
       console.error('Error redeeming stake:', error)
+      toast.error(
+        error instanceof Error
+          ? (error as { shortMessage?: string }).shortMessage ?? error.message
+          : 'Redeem failed',
+      )
+    } finally {
+      setIsRedeeming(false)
     }
   }
 
@@ -105,7 +99,7 @@ export function RedeemStakeModal({
     }
   }
 
-  const isPending = awaitingWalletConfirmation || awaitingOnChainConfirmation
+  const isPending = awaitingWallet || isRedeeming
   const isDisabled =
     !userAddress ||
     userAddress === 'undefined' ||
@@ -125,7 +119,7 @@ export function RedeemStakeModal({
         <div className="space-y-4">
           <div>
             <label className="text-sm font-medium">
-              Amount to Redeem (ETH)
+              Amount to Redeem ({currency})
             </label>
             <Input
               type="number"
@@ -137,30 +131,19 @@ export function RedeemStakeModal({
               className="mt-1"
             />
             <p className="text-sm text-gray-500 mt-1">
-              Maximum available: {maxStake} ETH
+              Maximum available: {maxStake} {currency} (before exit fees)
             </p>
             <div className="flex gap-2 mt-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handlePercentageClick(25)}
-              >
-                25%
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handlePercentageClick(50)}
-              >
-                50%
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handlePercentageClick(75)}
-              >
-                75%
-              </Button>
+              {[25, 50, 75].map((pct) => (
+                <Button
+                  key={pct}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePercentageClick(pct)}
+                >
+                  {pct}%
+                </Button>
+              ))}
               <Button
                 variant="outline"
                 size="sm"
