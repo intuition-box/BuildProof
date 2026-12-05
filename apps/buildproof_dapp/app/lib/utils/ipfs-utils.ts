@@ -1,35 +1,37 @@
-const pinataJwt = import.meta.env.VITE_PINATA_JWT_KEY
+export interface PinnableThing {
+  name: string
+  description?: string
+  /** public https image URL */
+  image?: string
+  url?: string
+}
 
-export const hashDataToIPFS = async (data: any) => {
-  if (!pinataJwt) {
-    throw new Error('PINATA_JWT_KEY is not configured')
-  }
+/**
+ * Pins atom metadata (a schema.org Thing) to IPFS through the server
+ * (/resources/pin-thing, Intuition pin API) and returns its `ipfs://` URI.
+ * Extra keys such as `@context` / `@type` are ignored: the pin API adds them.
+ */
+export const hashDataToIPFS = async <T extends PinnableThing>(data: T) => {
+  const response = await fetch('/resources/pin-thing', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: data.name,
+      description: data.description ?? '',
+      image: data.image ?? '',
+      url: data.url ?? '',
+    }),
+  })
+  const body = (await response.json().catch(() => null)) as {
+    uri?: string
+    error?: string
+  } | null
 
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' })
-  const formData = new FormData()
-  formData.append('file', blob)
-
-  const response = await fetch(
-    'https://api.pinata.cloud/pinning/pinFileToIPFS',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${pinataJwt}`,
-      },
-      body: formData,
-    },
-  )
-
-  if (!response.ok) {
+  if (!response.ok || !body?.uri) {
     throw new Error(
-      'Failed to upload to IPFS. Please check your PINATA_JWT and try again.',
+      `Could not save "${data.name}" to IPFS: ${body?.error ?? `HTTP ${response.status}`}`,
     )
   }
 
-  const ipfsResult = await response.json()
-
-  return {
-    value: data,
-    ipfsHash: `ipfs://${ipfsResult.IpfsHash}`,
-  }
+  return { value: data, ipfsHash: body.uri }
 }

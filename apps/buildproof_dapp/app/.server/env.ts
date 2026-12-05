@@ -15,7 +15,6 @@ const schema = z.object({
   ALCHEMY_MAINNET_RPC_URL: z.string().optional(),
   ORIGIN_URL: z.string(),
   GTM_TRACKING_ID: z.string(),
-  PINATA_JWT: z.string(),
   featureFlagsSchema,
 })
 
@@ -56,7 +55,6 @@ export function getEnv() {
     WALLETCONNECT_PROJECT_ID: process.env.WALLETCONNECT_PROJECT_ID,
     ORIGIN_URL: process.env.ORIGIN_URL,
     GTM_TRACKING_ID: process.env.GTM_TRACKING_ID,
-    PINATA_JWT: process.env.PINATA_JWT,
     // Feature flags
     FF_GENERIC_BANNER_ENABLED: process.env.FF_GENERIC_BANNER_ENABLED,
     FF_INCIDENT_BANNER_ENABLED: process.env.FF_INCIDENT_BANNER_ENABLED,

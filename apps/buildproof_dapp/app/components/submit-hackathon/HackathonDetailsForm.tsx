@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 
 import {
   Input,
@@ -10,7 +10,6 @@ import {
   Textarea,
 } from '@0xintuition/buildproof_ui'
 
-import { ipfsToHttpUrl, isIpfsUrl, uploadToPinata } from '@lib/utils/pinata'
 import {
   formatDateForInput,
   getTomorrowDate,
@@ -57,18 +56,15 @@ export const HackathonDetailsForm: React.FC<HackathonDetailsFormProps> = ({
       )
     : tomorrow
 
-  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      try {
-        const ipfsUrl = await uploadToPinata(file)
-        setters.setImage(ipfsUrl)
-      } catch (error) {
-        console.error('Erreur lors du téléversement:', error)
-        alert("Erreur lors du téléversement de l'image")
-      }
-    }
-  }
+  // The image is referenced by link (the Intuition pin API stores the URL).
+  const [imageBroken, setImageBroken] = useState(false)
+  const imageUrl = formState.image.trim()
+  const imageError =
+    imageUrl && !/^https:\/\/\S+$/i.test(imageUrl)
+      ? 'Use a public link that starts with https://'
+      : imageBroken
+        ? 'This link does not load as an image. Check that it is public.'
+        : null
 
   return (
     <div className="space-y-4">
@@ -99,17 +95,35 @@ export const HackathonDetailsForm: React.FC<HackathonDetailsFormProps> = ({
       </div>
 
       <div className="flex flex-col">
-        <label className="mb-1">Hackathon Image (optional)</label>
-        <Input type="file" accept="image/*" onChange={handleImageChange} />
-        {formState.image && (
+        <label htmlFor="hackathon-image" className="mb-1">
+          Image link (optional)
+        </label>
+        <Input
+          id="hackathon-image"
+          type="url"
+          inputMode="url"
+          placeholder="https://…/banner.png"
+          value={formState.image}
+          onChange={(e) => {
+            setImageBroken(false)
+            setters.setImage(e.target.value)
+          }}
+          aria-invalid={!!imageError}
+          aria-describedby="hackathon-image-help"
+        />
+        <p
+          id="hackathon-image-help"
+          className={`mt-1 text-xs ${imageError ? 'text-red-400' : 'text-white/50'}`}
+        >
+          {imageError ??
+            'Paste a link to a public image (PNG, JPG, WebP). It is shown as the hackathon banner.'}
+        </p>
+        {imageUrl && !imageError && (
           <img
-            src={
-              isIpfsUrl(formState.image)
-                ? ipfsToHttpUrl(formState.image)
-                : formState.image
-            }
-            alt="Hackathon preview"
-            className="mt-2 max-w-xs rounded-lg"
+            src={imageUrl}
+            alt="Hackathon banner preview"
+            onError={() => setImageBroken(true)}
+            className="mt-2 aspect-video w-full max-w-xs rounded-lg object-cover"
           />
         )}
       </div>

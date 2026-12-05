@@ -16,7 +16,7 @@ export type IpfsAtomInput = {
 }
 
 export type AtomInfo = {
-  /** `ipfs://…` URI pinned on Pinata — the atom's data */
+  /** `ipfs://…` URI pinned through the Intuition pin API: the atom's data */
   ipfsHash: string
   /** bytes32 V2 term id (deterministic from the URI) */
   id: Hex

@@ -33,5 +33,7 @@ cp "$tmp/bun.lock" apps/buildproof_dapp/docker/bun.lock
   `/apps/buildproof_dapp/Dockerfile`. Port `8080`.
 - `VITE_*` variables are read at build time: mark them as Build Variables.
   They end up in the browser bundle, so they must not hold secrets.
-- Server-side variables such as `INTUITION_PIN_API_KEY` are runtime
-  variables (not build variables).
+- `INTUITION_PIN_API_KEY` is a runtime variable (not a build variable). The
+  server uses it to pin hackathon atoms to IPFS; without it, submitting a
+  hackathon fails with "IPFS pinning is not configured on this server".
+  No Pinata key is needed.

@@ -39,11 +39,9 @@ COPY apps/buildproof_dapp apps/buildproof_dapp
 ARG VITE_DEPLOY_ENV
 ARG VITE_IPFS_GATEWAY
 ARG VITE_ADMIN_API_URL
-ARG VITE_PINATA_JWT_KEY
 ENV VITE_DEPLOY_ENV=${VITE_DEPLOY_ENV} \
     VITE_IPFS_GATEWAY=${VITE_IPFS_GATEWAY} \
     VITE_ADMIN_API_URL=${VITE_ADMIN_API_URL} \
-    VITE_PINATA_JWT_KEY=${VITE_PINATA_JWT_KEY} \
     NODE_ENV=production
 
 WORKDIR /app/apps/buildproof_dapp
@@ -64,8 +62,9 @@ COPY packages/graphql/package.json packages/graphql/
 RUN bun install --production --frozen-lockfile
 COPY --from=build /app/apps/buildproof_dapp/build apps/buildproof_dapp/build
 
-# Server-side settings (e.g. INTUITION_PIN_API_KEY) are runtime environment
-# variables: set them in Coolify, they are not baked into the image.
+# Server-side settings are runtime environment variables, set in Coolify and
+# never baked into the image. INTUITION_PIN_API_KEY is required to submit
+# hackathons (atoms are pinned to IPFS through the Intuition pin API).
 USER bun
 WORKDIR /app/apps/buildproof_dapp
 EXPOSE 8080

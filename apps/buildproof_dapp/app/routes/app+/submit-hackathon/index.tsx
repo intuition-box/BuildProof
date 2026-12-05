@@ -2,8 +2,7 @@ import React, { useEffect, useState } from 'react'
 
 import { useDomainFunds } from '@lib/hooks/useDomainFunds'
 import { hashDataToIPFS } from '@lib/utils/ipfs-utils'
-import { json, LoaderFunctionArgs } from '@remix-run/node'
-import { useLoaderData, useNavigate } from '@remix-run/react'
+import { useNavigate } from '@remix-run/react'
 import {
   IpfsAtomInput,
   useAtomCreation,
@@ -24,23 +23,8 @@ import { HackathonDetailsForm } from 'app/components/submit-hackathon/HackathonD
 import { PrizeDistributionForm } from 'app/components/submit-hackathon/PrizeDistributionForm'
 import type { Hex } from 'viem'
 
-export type LoaderData = {
-  env: {
-    PINATA_JWT: string | null
-  }
-}
-
-export async function loader({ request }: LoaderFunctionArgs) {
-  const pinataJwt = import.meta.env.Vite_PINATA_JWT_KEY
-  return json<LoaderData>({
-    env: {
-      PINATA_JWT: pinataJwt || null,
-    },
-  })
-}
 
 const SubmitHackathon = () => {
-  const { env } = useLoaderData<typeof loader>()
   const navigate = useNavigate()
   const { domainFunds, isLoading: isLoadingFunds } = useDomainFunds()
   const [userAdminDomains, setUserAdminDomains] = useState<Domain[]>([])
